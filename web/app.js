@@ -1,0 +1,2215 @@
+'use strict';
+
+/* =========================================================
+   1. 图标
+   ========================================================= */
+const P = {
+  dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
+  layers: '<path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 8.3-8.3"/><path d="m16 5 3 3"/><path d="m13 8 2 2"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  terminal: '<path d="m4 17 6-5-6-5"/><path d="M12 19h8"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+  download: '<path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>',
+  trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  arrowRight: '<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  alert: '<path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  zap: '<path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3 3.7"/><path d="M6.6 6.7A16.7 16.7 0 0 0 2 12s3.5 6 10 6a9.6 9.6 0 0 0 3.9-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>',
+  up: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+  down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  play: '<path d="m6 4 14 8-14 8V4Z"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4 20-7Z"/>',
+  code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
+  box: '<path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5"/><path d="M12 22V12"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.5 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.5A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.5Z"/>',
+};
+
+function icon(name, cls = '') {
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
+}
+
+/* =========================================================
+   2. 工具
+   ========================================================= */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+const S = {
+  user: null,
+  site: 'AI Gateway',
+  version: '1.0.0',
+  page: 'dashboard',
+  channels: [],
+  tokens: [],
+  stats: null,
+  logItems: [],
+  logs: { page: 1, size: 20, status: '', q: '', token_id: '', channel_id: '', range: '7d' },
+  settings: {},
+  autoTimer: null,
+  play: { tokenId: '', model: '', messages: [], system: '', temperature: 0.7, maxTokens: 1024, busy: false, models: [] },
+};
+
+const CH_TYPES = {
+  openai: 'OpenAI 兼容',
+  azure: 'Azure OpenAI',
+  anthropic: 'Anthropic',
+  custom: '自定义',
+};
+
+const CH_COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ec4899', '#06b6d4', '#a855f7', '#ef4444', '#64748b'];
+
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+function fmtNum(n) {
+  n = Number(n) || 0;
+  if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (Math.abs(n) >= 1e4) return (n / 1e3).toFixed(1) + 'k';
+  return String(Math.round(n * 100) / 100);
+}
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  const d = new Date(Number(ms));
+  const p = x => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function fmtDate(ms) {
+  if (!ms) return '—';
+  const d = new Date(Number(ms));
+  const p = x => String(x).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function ago(ms) {
+  if (!ms) return '从未';
+  const diff = Date.now() - Number(ms);
+  if (diff < 45e3) return '刚刚';
+  if (diff < 3600e3) return Math.floor(diff / 60e3) + ' 分钟前';
+  if (diff < 86400e3) return Math.floor(diff / 3600e3) + ' 小时前';
+  if (diff < 30 * 86400e3) return Math.floor(diff / 86400e3) + ' 天前';
+  return fmtDate(ms);
+}
+
+function toLocalInput(ms) {
+  if (!ms) return '';
+  const d = new Date(Number(ms));
+  const p = x => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function startOfToday() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function rangeFrom(range) {
+  const now = Date.now();
+  if (range === 'today') return startOfToday();
+  if (range === '7d') return now - 7 * 864e5;
+  if (range === '30d') return now - 30 * 864e5;
+  return 0;
+}
+
+function mdLite(s) {
+  let out = esc(s || '');
+  out = out.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (m, code) => `<pre>${code.replace(/\n$/, '')}</pre>`);
+  out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  return out;
+}
+
+/* =========================================================
+   3. 接口
+   ========================================================= */
+async function api(path, { method = 'GET', body } = {}) {
+  const opt = { method, headers: {}, credentials: 'same-origin' };
+  if (body !== undefined) {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opt);
+  const txt = await res.text();
+  let data = null;
+  try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = txt; }
+  if (!res.ok) {
+    let msg = '';
+    if (data && typeof data.error === 'string') msg = data.error;
+    else if (data && data.error && data.error.message) msg = data.error.message;
+    else msg = `请求失败 (HTTP ${res.status})`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/* =========================================================
+   4. 主题
+   ========================================================= */
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('gw-theme', t); } catch (e) { }
+  const btn = $('#theme-btn');
+  if (btn) btn.innerHTML = icon(t === 'dark' ? 'sun' : 'moon');
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.setAttribute('content', t === 'dark' ? '#07090e' : '#f5f6f9');
+}
+
+function toggleTheme() {
+  applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+  if (S.page === 'dashboard' && S.stats) renderDashboard(true).catch(() => { });
+}
+
+/* =========================================================
+   5. 反馈组件
+   ========================================================= */
+function toast(msg, type = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.innerHTML = `${icon(type === 'err' ? 'alert' : type === 'ok' ? 'check' : 'info')}<span>${esc(msg)}</span>`;
+  $('#toast-root').appendChild(el);
+  setTimeout(() => {
+    el.style.transition = 'opacity .22s, transform .22s';
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(6px)';
+    setTimeout(() => el.remove(), 240);
+  }, type === 'err' ? 4200 : 2400);
+}
+
+function copy(text, tip = '已复制到剪贴板') {
+  const done = () => toast(tip, 'ok');
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败，请手动选择', 'err'); }
+  ta.remove();
+}
+
+function openModal({ title, body, footer = '', wide = false, onMount }) {
+  const root = $('#modal-root');
+  root.innerHTML = `
+    <div class="overlay">
+      <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h3>${esc(title)}</h3>
+          <button class="icon-btn" data-close aria-label="关闭">${icon('x')}</button>
+        </div>
+        <div class="modal-body">${body}</div>
+        ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
+      </div>
+    </div>`;
+  const overlay = root.firstElementChild;
+  const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  $('[data-close]', overlay).onclick = close;
+  if (onMount) onMount(overlay, close);
+  return { el: overlay, close };
+}
+
+function confirmDialog(title, text, okText, onOk) {
+  return openModal({
+    title,
+    body: `<p style="color:var(--ink-2);font-size:13.2px;line-height:1.75">${text}</p>`,
+    footer: `<button class="btn" data-cancel>取消</button><button class="btn btn-danger" data-ok>${esc(okText)}</button>`,
+    onMount(el, close) {
+      $('[data-cancel]', el).onclick = close;
+      $('[data-ok]', el).onclick = async () => {
+        const btn = $('[data-ok]', el);
+        btn.disabled = true;
+        try { await onOk(); close(); } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+      };
+    },
+  });
+}
+
+function openDrawer({ title, body }) {
+  const root = $('#drawer-root');
+  root.innerHTML = `
+    <div class="drawer-overlay">
+      <div class="drawer" role="dialog" aria-modal="true">
+        <div class="drawer-head">
+          <h3>${esc(title)}</h3>
+          <button class="icon-btn" data-close aria-label="关闭">${icon('x')}</button>
+        </div>
+        <div class="drawer-body">${body}</div>
+      </div>
+    </div>`;
+  const overlay = root.firstElementChild;
+  const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  $('[data-close]', overlay).onclick = close;
+  return close;
+}
+
+/* ---- 模型选择下拉（自绘，避免 datalist 在各浏览器表现不一致） ---- */
+let upstreamModels = [];
+let pickMenuEl = null;
+
+function closePickMenu() {
+  if (pickMenuEl) {
+    pickMenuEl.remove();
+    pickMenuEl = null;
+  }
+}
+
+function openPickMenu(input, models) {
+  closePickMenu();
+  const kw = (input.value || '').trim().toLowerCase();
+  const opts = models.filter(m => !kw || m.toLowerCase().includes(kw));
+  if (!opts.length) {
+    toast(models.length ? '没有匹配的模型' : '先点「从上游获取模型」拉取列表', 'err');
+    return;
+  }
+  const rect = input.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.className = 'mm-menu';
+  menu.innerHTML = opts.slice(0, 300).map(m =>
+    `<button type="button" class="mm-opt${m === input.value ? ' on' : ''}" data-v="${esc(m)}">${esc(m)}</button>`
+  ).join('');
+  document.body.appendChild(menu);
+
+  const h = Math.min(264, opts.length * 31 + 10);
+  const below = window.innerHeight - rect.bottom;
+  menu.style.left = Math.min(rect.left, window.innerWidth - Math.max(rect.width, 210) - 10) + 'px';
+  menu.style.width = Math.max(rect.width, 210) + 'px';
+  menu.style.top = (below < h + 10 && rect.top > h + 10) ? (rect.top - h - 6) + 'px' : (rect.bottom + 4) + 'px';
+
+  menu.querySelectorAll('.mm-opt').forEach(btn => {
+    btn.addEventListener('mousedown', e => {
+      e.preventDefault();
+      input.value = btn.dataset.v;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      closePickMenu();
+    });
+  });
+  pickMenuEl = menu;
+}
+
+document.addEventListener('mousedown', e => {
+  if (pickMenuEl && !pickMenuEl.contains(e.target) && !e.target.closest('.mm-pick')) closePickMenu();
+}, true);
+window.addEventListener('scroll', closePickMenu, true);
+window.addEventListener('resize', closePickMenu);
+
+/* =========================================================
+   6. 图表
+   ========================================================= */
+function smoothPath(pts) {
+  if (!pts.length) return '';
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const cx = (x0 + x1) / 2;
+    d += ` C${cx.toFixed(1)},${y0.toFixed(1)} ${cx.toFixed(1)},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  }
+  return d;
+}
+
+// 让 Y 轴刻度落在整数上（0/5/10/15/20 这种）
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const exp = Math.pow(10, Math.floor(Math.log10(v)));
+  const f = v / exp;
+  const nf = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10;
+  return nf * exp;
+}
+
+let chartSeq = 0;
+
+function mountAreaChart(el, data, opts = {}) {
+  if (!el) return;
+  const W = 780, H = opts.height || 216, padL = 38, padR = 16, padT = 16, padB = 28;
+  const vals = data.map(d => Number(d.requests) || 0);
+  const max = niceMax(Math.max(...vals, 0));
+  const n = data.length || 1;
+  const innerW = W - padL - padR, innerH = H - padT - padB;
+  const X = i => n <= 1 ? padL + innerW / 2 : padL + innerW * i / (n - 1);
+  const Y = v => padT + innerH * (1 - v / max);
+  const pts = vals.map((v, i) => [X(i), Y(v)]);
+  const line = smoothPath(pts);
+  const area = `${line} L${X(n - 1).toFixed(1)},${(padT + innerH).toFixed(1)} L${X(0).toFixed(1)},${(padT + innerH).toFixed(1)} Z`;
+  const gid = 'ag' + (++chartSeq);
+
+  let grid = '', xl = '';
+  for (let i = 0; i <= 4; i++) {
+    const gy = padT + innerH * i / 4;
+    grid += `<line class="chart-grid-line" x1="${padL}" x2="${W - padR}" y1="${gy.toFixed(1)}" y2="${gy.toFixed(1)}"/>`;
+    grid += `<text class="chart-axis" x="${padL - 9}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(max * (1 - i / 4)))}</text>`;
+  }
+  const step = Math.max(1, Math.ceil(n / 6));
+  data.forEach((pt, i) => {
+    if (i % step === 0 || i === n - 1) {
+      xl += `<text class="chart-axis" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(pt.label || '')}</text>`;
+    }
+  });
+
+  el.innerHTML = `
+    <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--brand)" stop-opacity=".28"/>
+          <stop offset="100%" stop-color="var(--brand)" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      ${grid}
+      <path d="${area}" fill="url(#${gid})"/>
+      <path d="${line}" fill="none" stroke="var(--brand)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      ${xl}
+      <line data-cursor x1="0" x2="0" y1="${padT}" y2="${padT + innerH}" stroke="var(--line-strong)" stroke-dasharray="3 3" opacity="0"/>
+      <circle data-dot r="4" fill="var(--brand)" stroke="var(--surface)" stroke-width="2" opacity="0"/>
+    </svg>
+    <div class="chart-tip"></div>`;
+
+  const svg = el.querySelector('svg');
+  const tip = el.querySelector('.chart-tip');
+  const cursor = el.querySelector('[data-cursor]');
+  const dot = el.querySelector('[data-dot]');
+
+  svg.addEventListener('mousemove', ev => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((ev.clientX - r.left) / r.width) * W;
+    let idx = 0, best = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(p[0] - vx); if (d < best) { best = d; idx = i; } });
+    const p = pts[idx], item = data[idx];
+    cursor.setAttribute('x1', p[0]); cursor.setAttribute('x2', p[0]); cursor.setAttribute('opacity', '1');
+    dot.setAttribute('cx', p[0]); dot.setAttribute('cy', p[1]); dot.setAttribute('opacity', '1');
+    tip.innerHTML = `<b>${esc(item.label || '')}</b>
+      <div class="row"><span>请求</span><span>${fmtNum(item.requests)}</span></div>
+      <div class="row"><span>Token</span><span>${fmtNum(item.tokens)}</span></div>
+      ${item.errors ? `<div class="row"><span>失败</span><span style="color:var(--err)">${item.errors}</span></div>` : ''}`;
+    const px = p[0] / W * r.width;
+    const py = p[1] / H * r.height;
+    tip.style.left = (svg.offsetLeft + px) + 'px';
+    tip.style.top = (svg.offsetTop + py - 12) + 'px';
+    tip.style.opacity = '1';
+  });
+  svg.addEventListener('mouseleave', () => {
+    tip.style.opacity = '0';
+    cursor.setAttribute('opacity', '0');
+    dot.setAttribute('opacity', '0');
+  });
+}
+
+function sparkline(values, color = 'var(--brand)') {
+  const W = 74, H = 26, max = Math.max(1, ...values), n = values.length;
+  if (!n) return '';
+  const pts = values.map((v, i) => [n <= 1 ? W / 2 : i * W / (n - 1), H - 2 - (v / max) * (H - 6)]);
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" fill="none" aria-hidden="true">
+    <path d="${d} L${W},${H} L0,${H} Z" fill="${color}" opacity=".1"/>
+    <path d="${d}" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+function donutChart(items, total) {
+  const R = 52, C = 2 * Math.PI * R;
+  let acc = 0, segs = '';
+  items.forEach((it, i) => {
+    const frac = total ? it.requests / total : 0;
+    const len = frac * C;
+    if (len > 0) {
+      segs += `<circle cx="66" cy="66" r="${R}" fill="none" stroke="${CH_COLORS[i % CH_COLORS.length]}"
+        stroke-width="15" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}"
+        stroke-dashoffset="${(-acc).toFixed(2)}"/>`;
+    }
+    acc += len;
+  });
+  return `<div class="donut">
+    <svg viewBox="0 0 132 132" width="132" height="132">
+      <circle cx="66" cy="66" r="${R}" fill="none" stroke="var(--surface-3)" stroke-width="15"/>
+      ${segs}
+    </svg>
+    <div class="donut-center"><b>${fmtNum(total)}</b><span>次调用</span></div>
+  </div>`;
+}
+
+function trendChip(cur, prev, invert = false) {
+  if (!prev && !cur) return `<span class="trend flat">—</span>`;
+  if (!prev) return `<span class="trend flat">—</span>`;
+  const pct = ((cur - prev) / prev) * 100;
+  const up = pct >= 0;
+  const good = invert ? !up : up;
+  const cls = Math.abs(pct) < 0.05 ? 'flat' : good ? 'up' : 'down';
+  return `<span class="trend ${cls}">${icon(up ? 'up' : 'down')}${Math.abs(pct).toFixed(Math.abs(pct) >= 10 ? 0 : 1)}%</span>`;
+}
+
+/* =========================================================
+   7. 启动 / 认证
+   ========================================================= */
+async function boot() {
+  applyTheme(currentTheme());
+  try {
+    const st = await api('/api/status');
+    S.site = st.site_name || 'AI Gateway';
+    S.version = st.version || S.version;
+    document.title = S.site + ' 控制台';
+    if (!st.initialized) return showAuth('setup');
+    if (!st.user) return showAuth('login');
+    enterApp(st.user);
+  } catch (e) {
+    document.body.innerHTML = `<div style="padding:80px 24px;text-align:center">
+      <div style="font-size:15px;font-weight:600;margin-bottom:8px">无法连接服务</div>
+      <div style="color:var(--muted);font-size:13px">${esc(e.message)}</div></div>`;
+  }
+}
+
+function showAuth(which) {
+  $('#setup').classList.toggle('hidden', which !== 'setup');
+  $('#login').classList.toggle('hidden', which !== 'login');
+  $('#app').classList.add('hidden');
+  if (which === 'login') $('#login-brand').textContent = S.site;
+  const form = which === 'setup' ? $('#setup-form') : $('#login-form');
+  if (form.dataset.bound) return;
+  form.dataset.bound = '1';
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    which === 'setup' ? doSetup(form) : doLogin(form);
+  });
+}
+
+async function doSetup(form) {
+  const fd = new FormData(form);
+  const err = $('#setup-error');
+  err.textContent = '';
+  if (fd.get('password') !== fd.get('password2')) {
+    err.textContent = '两次输入的密码不一致';
+    return;
+  }
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = '正在创建...';
+  try {
+    const r = await api('/api/setup', {
+      method: 'POST',
+      body: {
+        username: fd.get('username').trim(),
+        password: fd.get('password'),
+        site_name: fd.get('site_name').trim(),
+      },
+    });
+    if (fd.get('site_name').trim()) S.site = fd.get('site_name').trim();
+    enterApp(r.user);
+    toast('管理员账号已创建', 'ok');
+  } catch (e) {
+    err.textContent = e.message;
+    btn.disabled = false;
+    btn.textContent = '创建并进入控制台';
+  }
+}
+
+async function doLogin(form) {
+  const fd = new FormData(form);
+  const err = $('#login-error');
+  err.textContent = '';
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = '登录中...';
+  try {
+    const r = await api('/api/auth/login', {
+      method: 'POST',
+      body: { username: fd.get('username').trim(), password: fd.get('password') },
+    });
+    enterApp(r.user);
+  } catch (e) {
+    err.textContent = e.message;
+    btn.disabled = false;
+    btn.textContent = '登录';
+  }
+}
+
+/* =========================================================
+   8. 外壳与路由
+   ========================================================= */
+const NAV = [
+  { group: '总览', items: [{ key: 'dashboard', label: '仪表盘', icon: 'dashboard' }] },
+  {
+    group: '资源', items: [
+      { key: 'channels', label: '渠道', icon: 'layers' },
+      { key: 'tokens', label: '令牌', icon: 'key' },
+      { key: 'logs', label: '调用日志', icon: 'list' },
+    ]
+  },
+  {
+    group: '工具', items: [
+      { key: 'playground', label: '调试台', icon: 'terminal' },
+      { key: 'settings', label: '设置', icon: 'settings' },
+    ]
+  },
+];
+
+const PAGE_META = {
+  dashboard: ['仪表盘', '今日用量、24 小时流量与渠道健康'],
+  channels: ['渠道', '上游供应商接入、优先级与故障切换'],
+  tokens: ['令牌', '分发给调用方的密钥、额度与限流'],
+  logs: ['调用日志', '每一次请求的明细、耗时与错误'],
+  playground: ['调试台', '直接在这里验证模型与令牌是否可用'],
+  settings: ['设置', '站点参数、网络代理与安全'],
+};
+
+function enterApp(user) {
+  S.user = user;
+  $('#setup').classList.add('hidden');
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+
+  $('#brand-name').textContent = S.site;
+  $('#brand-ver').textContent = 'v' + S.version;
+  $('#side-user').textContent = user.username;
+  $('#avatar').textContent = (user.username || 'A').slice(0, 1);
+  document.title = S.site + ' 控制台';
+
+  $('#nav').innerHTML = NAV.map(g => `
+    <div class="nav-label">${g.group}</div>
+    ${g.items.map(it => `<div class="nav-item" data-page="${it.key}" title="${it.label}">${icon(it.icon)}<span>${it.label}</span></div>`).join('')}
+  `).join('');
+
+  $$('.nav-item').forEach(el => { el.onclick = () => go(el.dataset.page); });
+  $('#theme-btn').innerHTML = icon(currentTheme() === 'dark' ? 'sun' : 'moon');
+  $('#theme-btn').onclick = toggleTheme;
+  $('#logout').innerHTML = icon('logout');
+  $('#logout').onclick = async () => {
+    try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { }
+    location.reload();
+  };
+
+  go('dashboard');
+}
+
+async function go(page) {
+  S.page = page;
+  if (S.autoTimer) { clearInterval(S.autoTimer); S.autoTimer = null; }
+  $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+  const [title, sub] = PAGE_META[page] || ['', ''];
+  $('#page-title').textContent = title;
+  $('#page-sub').textContent = sub;
+  $('#topbar-actions').innerHTML = '';
+  $('#view').innerHTML = skeletonView();
+  try {
+    if (page === 'dashboard') await renderDashboard();
+    else if (page === 'channels') await renderChannels();
+    else if (page === 'tokens') await renderTokens();
+    else if (page === 'logs') await renderLogs();
+    else if (page === 'playground') await renderPlayground();
+    else if (page === 'settings') await renderSettings();
+  } catch (e) {
+    if (e.status === 401) return location.reload();
+    $('#view').innerHTML = `<div class="card card-pad" style="color:var(--err)">加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+function skeletonView() {
+  return `<div class="kpi-grid">
+    ${[0, 1, 2, 3].map(() => `<div class="kpi"><div class="skeleton" style="height:12px;width:60%"></div>
+      <div class="skeleton" style="height:24px;width:45%;margin-top:12px"></div></div>`).join('')}
+  </div>
+  <div class="grid grid-main">
+    <div class="card"><div class="card-head"><div class="skeleton" style="height:14px;width:120px"></div></div>
+      <div style="padding:18px"><div class="skeleton" style="height:190px"></div></div></div>
+    <div class="card"><div class="card-head"><div class="skeleton" style="height:14px;width:90px"></div></div>
+      <div style="padding:18px"><div class="skeleton" style="height:150px"></div></div></div>
+  </div>`;
+}
+
+/* =========================================================
+   9. 仪表盘
+   ========================================================= */
+async function renderDashboard(silent = false) {
+  const st = await api('/api/admin/stats');
+  S.stats = st;
+  const t = st.today, y = st.yesterday;
+  const rate = t.requests ? ((t.requests - t.errors) / t.requests) * 100 : null;
+  const yRate = y.requests ? ((y.requests - y.errors) / y.requests) * 100 : null;
+
+  const actions = $('#topbar-actions');
+  if (actions && !silent) {
+    actions.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;font-size:12.3px;color:var(--muted)">
+        <button class="switch" id="auto-switch" aria-checked="${S.autoTimer ? 'true' : 'false'}" title="每 30 秒自动刷新"></button>
+        <span>自动刷新</span>
+      </div>
+      <button class="btn btn-sm" id="dash-refresh">${icon('refresh')}刷新</button>`;
+    $('#dash-refresh').onclick = () => go('dashboard');
+    $('#auto-switch').onclick = e => {
+      const on = e.currentTarget.getAttribute('aria-checked') !== 'true';
+      e.currentTarget.setAttribute('aria-checked', String(on));
+      if (S.autoTimer) { clearInterval(S.autoTimer); S.autoTimer = null; }
+      if (on) {
+        S.autoTimer = setInterval(() => {
+          if (S.page !== 'dashboard') return;
+          renderDashboard(true).catch(() => { });
+        }, 30000);
+      }
+    };
+  }
+
+  const tips = [];
+  if (!st.channel_count) {
+    tips.push(`<div class="callout warn">${icon('alert')}<div>还没有配置渠道，先去 <a href="#" data-goto="channels">渠道</a> 接入一个上游 API。</div></div>`);
+  }
+  if (!st.token_count) {
+    tips.push(`<div class="callout">${icon('info')}<div>还没有调用令牌，去 <a href="#" data-goto="tokens">令牌</a> 生成一个 <code>sk-</code> 开头的 Key。</div></div>`);
+  }
+
+  const hourly = st.hourly || [];
+  const sparkReq = hourly.slice(-12).map(h => h.requests);
+  const sparkTok = hourly.slice(-12).map(h => h.tokens);
+
+  $('#view').innerHTML = `
+    ${tips.join('')}
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-top">
+          <div class="kpi-label">${icon('activity')}今日请求</div>
+          ${sparkline(sparkReq)}
+        </div>
+        <div class="kpi-value">${fmtNum(t.requests)}<small>次</small></div>
+        <div class="kpi-foot">
+          ${trendChip(t.requests, y.requests)}
+          <span class="kpi-note">累计 ${fmtNum(st.total.requests)} 次</span>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-top">
+          <div class="kpi-label">${icon('cpu')}今日 Token</div>
+          ${sparkline(sparkTok, 'var(--brand-2)')}
+        </div>
+        <div class="kpi-value">${fmtNum(t.tokens)}</div>
+        <div class="kpi-foot">
+          ${trendChip(t.tokens, y.tokens)}
+          <span class="kpi-note">累计 ${fmtNum(st.total.tokens)}</span>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-top">
+          <div class="kpi-label">${icon('shield')}成功率</div>
+        </div>
+        <div class="kpi-value">${rate === null ? '—' : rate.toFixed(1)}${rate === null ? '' : '<small>%</small>'}</div>
+        <div class="kpi-foot">
+          ${rate === null ? '<span class="trend flat">—</span>' : trendChip(rate, yRate)}
+          <span class="kpi-note">失败 ${fmtNum(t.errors)} 次</span>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-top">
+          <div class="kpi-label">${icon('clock')}平均延迟</div>
+        </div>
+        <div class="kpi-value">${t.avg_latency || 0}<small>ms</small></div>
+        <div class="kpi-foot">
+          ${trendChip(t.avg_latency, y.avg_latency, true)}
+          <span class="kpi-note">${st.channel_enabled}/${st.channel_count} 渠道启用</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-main">
+      <div class="card">
+        <div class="card-head">
+          <h3>${icon('activity')}近 24 小时流量</h3>
+          <div class="aside">
+            <span class="badge accent">${fmtNum(hourly.reduce((a, b) => a + b.requests, 0))} 次</span>
+            <span class="badge">${fmtNum(hourly.reduce((a, b) => a + b.tokens, 0))} tokens</span>
+          </div>
+        </div>
+        <div class="chart-wrap" id="chart-24h"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>${icon('server')}渠道健康</h3>
+          <a href="#" class="aside" data-goto="channels">管理</a>
+        </div>
+        ${st.health && st.health.length ? `<div class="health-list">
+          ${st.health.slice(0, 6).map(h => {
+            const errRate = h.requests ? (h.errors / h.requests) * 100 : 0;
+            const cls = !h.enabled ? 'off' : (h.last_error || errRate > 50 ? 'err' : '');
+            return `<div class="health-item">
+              <i class="health-dot ${cls}"></i>
+              <div class="health-name">${esc(h.name)}<small>${esc(CH_TYPES[h.type] || h.type)} · ${ago(h.last_used_at)}</small></div>
+              <div class="health-meta"><b>${fmtNum(h.requests)}</b>${h.errors ? `<span style="color:var(--err)">${h.errors} 失败</span>` : '近 7 天'}</div>
+            </div>`;
+          }).join('')}
+        </div>` : `<div class="empty-sm">还没有渠道</div>`}
+      </div>
+    </div>
+
+    <div class="grid grid-even mt">
+      <div class="card">
+        <div class="card-head"><h3>${icon('box')}模型分布</h3><span class="aside">近 7 天</span></div>
+        ${st.models && st.models.length ? `
+          <div class="donut-wrap">
+            ${donutChart(st.models, st.models.reduce((a, b) => a + b.requests, 0))}
+            <div class="legend">
+              ${st.models.slice(0, 6).map((m, i) => `<div class="legend-item">
+                <i style="background:${CH_COLORS[i % CH_COLORS.length]}"></i>
+                <span class="name" title="${esc(m.name)}">${esc(m.name)}</span>
+                <span class="val">${fmtNum(m.requests)}</span>
+              </div>`).join('')}
+            </div>
+          </div>` : `<div class="empty-sm">近 7 天还没有调用</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>${icon('alert')}最近失败</h3>
+          <a href="#" class="aside" data-goto="logs">全部日志</a>
+        </div>
+        ${st.recent_errors && st.recent_errors.length ? `<div class="err-list">
+          ${st.recent_errors.map(l => `<div class="err-item" data-log="${l.id}">
+            <div class="err-top">
+              <span class="badge err">${l.status || 'ERR'}</span>
+              <span class="model">${esc(l.model || '—')}</span>
+              <span class="time">${ago(l.created_at)}</span>
+            </div>
+            <div class="err-msg" title="${esc(l.error)}">${esc(l.error || '无错误信息')}</div>
+          </div>`).join('')}
+        </div>` : `<div class="empty-sm">近期没有失败请求</div>`}
+      </div>
+    </div>
+
+    <div class="card mt">
+      <div class="card-head">
+        <h3>${icon('code')}快速接入</h3>
+        <span class="aside">任意 OpenAI SDK 改 base_url 即可</span>
+      </div>
+      <div class="card-pad">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <span class="mono" style="background:var(--surface-3);padding:5px 10px;border-radius:7px">${esc(location.origin)}/v1</span>
+          <button class="btn btn-sm" data-copy="${esc(location.origin)}/v1">${icon('copy')}复制地址</button>
+          <button class="btn btn-sm" data-goto="playground">${icon('terminal')}打开调试台</button>
+        </div>
+        <div class="code"><button class="code-copy" data-copy="${esc(`curl ${location.origin}/v1/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer sk-你的令牌" \\
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'`)}">复制</button><span class="c"># 用你的令牌替换 sk-xxx</span>
+curl ${esc(location.origin)}/v1/chat/completions \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -H <span class="s">"Authorization: Bearer sk-xxx"</span> \
+  -d <span class="s">'{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'</span></div>
+      </div>
+    </div>`;
+
+  mountAreaChart($('#chart-24h'), hourly, { height: 216 });
+  bindCommon();
+  $$('[data-log]').forEach(el => {
+    el.onclick = () => {
+      const item = (S.stats.recent_errors || []).find(x => String(x.id) === el.dataset.log);
+      if (item) openLogDrawer(item);
+    };
+  });
+}
+
+function bindCommon() {
+  $$('[data-goto]').forEach(el => {
+    el.onclick = e => { e.preventDefault(); go(el.dataset.goto); };
+  });
+  $$('[data-copy]').forEach(el => {
+    el.onclick = e => { e.preventDefault(); e.stopPropagation(); copy(el.dataset.copy); };
+  });
+}
+
+/* =========================================================
+   10. 渠道
+   ========================================================= */
+function channelBadge(ch) {
+  if (!ch.enabled) return '<span class="badge dot">已停用</span>';
+  if (ch.last_error) return `<span class="badge err dot" title="${esc(ch.last_error)}">异常</span>`;
+  return '<span class="badge ok dot">正常</span>';
+}
+
+function keyCount(ch) {
+  return String(ch.api_key || '').split(/[\n,;，；]+/).map(s => s.trim()).filter(Boolean).length;
+}
+
+// 渠道实际支持的模型 = 模型列表 + 映射左侧的名字
+function channelModels(ch) {
+  const set = new Set();
+  String(ch.models || '').split(/[,;\s]+/).map(s => s.trim()).filter(Boolean).forEach(m => set.add(m));
+  try {
+    Object.keys(JSON.parse(ch.model_mapping || '{}') || {}).forEach(k => set.add(k));
+  } catch (e) { }
+  return Array.from(set);
+}
+
+function modelChips(ch) {
+  const list = channelModels(ch);
+  if (!list.length) return '<span class="badge">全部模型</span>';
+  const shown = list.slice(0, 2).map(m => `<span class="badge accent">${esc(m)}</span>`).join(' ');
+  const more = list.length > 2 ? ` <span class="badge">+${list.length - 2}</span>` : '';
+  return shown + more;
+}
+
+async function renderChannels() {
+  const { items } = await api('/api/admin/channels');
+  S.channels = items || [];
+  const healthMap = {};
+  ((S.stats && S.stats.health) || []).forEach(h => { healthMap[h.id] = h; });
+
+  $('#topbar-actions').innerHTML = `
+    <button class="btn btn-sm" id="test-all">${icon('zap')}全部检测</button>
+    <button class="btn btn-primary btn-sm" id="add-channel">${icon('plus')}添加渠道</button>`;
+  $('#test-all').onclick = testAllChannels;
+  $('#add-channel').onclick = () => channelModal(null);
+
+  if (!S.channels.length) {
+    $('#view').innerHTML = `<div class="card"><div class="empty">
+      <div class="icon">${icon('layers')}</div>
+      <h4>还没有渠道</h4>
+      <p>添加一个上游 API（OpenAI、Azure、Claude 或任意兼容服务），中转站才能真正开始工作。</p>
+      <button class="btn btn-primary" id="empty-add">${icon('plus')}添加第一个渠道</button>
+    </div></div>`;
+    $('#empty-add').onclick = () => channelModal(null);
+    return;
+  }
+
+  $('#view').innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <div class="search-wrap">${icon('search')}<input id="ch-q" placeholder="搜索名称、地址或模型"></div>
+        <select id="ch-type">
+          <option value="">全部类型</option>
+          ${Object.entries(CH_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+        </select>
+        <select id="ch-status">
+          <option value="">全部状态</option>
+          <option value="on">已启用</option>
+          <option value="off">已停用</option>
+          <option value="err">异常</option>
+        </select>
+        <div class="spacer"></div>
+        <span style="font-size:12.3px;color:var(--muted)">优先级高者优先，同级按权重分摊</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr>
+            <th style="width:44px">启用</th><th>渠道</th><th>接口地址</th><th>模型</th>
+            <th>优先级 / 权重</th><th>近 7 天</th><th>状态</th><th class="th-right">操作</th>
+          </tr></thead>
+          <tbody id="ch-body">${channelsRows(S.channels, healthMap)}</tbody>
+        </table>
+      </div>
+    </div>`;
+
+  bindChannelRows();
+  const filter = () => {
+    const q = $('#ch-q').value.trim().toLowerCase();
+    const type = $('#ch-type').value;
+    const status = $('#ch-status').value;
+    const list = S.channels.filter(ch => {
+      if (type && ch.type !== type) return false;
+      if (status === 'on' && !ch.enabled) return false;
+      if (status === 'off' && ch.enabled) return false;
+      if (status === 'err' && !ch.last_error) return false;
+      if (q && !(`${ch.name} ${ch.base_url} ${ch.models}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    $('#ch-body').innerHTML = channelsRows(list, healthMap);
+    bindChannelRows();
+  };
+  $('#ch-q').oninput = filter;
+  $('#ch-type').onchange = filter;
+  $('#ch-status').onchange = filter;
+}
+
+function channelsRows(list, healthMap) {
+  if (!list.length) return `<tr><td colspan="8"><div class="empty-sm">没有匹配的渠道</div></td></tr>`;
+  return list.map(ch => {
+    const h = healthMap[ch.id] || { requests: 0, errors: 0 };
+    return `<tr>
+      <td><button class="switch" data-toggle="${ch.id}" aria-checked="${ch.enabled}" title="${ch.enabled ? '点击停用' : '点击启用'}"></button></td>
+      <td>
+        <div class="cell-title">${esc(ch.name)}</div>
+        <div class="cell-sub">${esc(CH_TYPES[ch.type] || ch.type)} · ${ago(ch.last_used_at)}${keyCount(ch) > 1 ? ` · ${keyCount(ch)} 个 Key` : ''}</div>
+      </td>
+      <td class="mono" style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(ch.base_url)}">${esc(ch.base_url)}</td>
+      <td>${modelChips(ch)}</td>
+      <td class="num">${ch.priority} <span class="muted">/</span> ${ch.weight}</td>
+      <td class="num">${fmtNum(h.requests)}${h.errors ? ` <span style="color:var(--err)">· ${h.errors} 失败</span>` : ''}</td>
+      <td>${channelBadge(ch)}</td>
+      <td>
+        <div class="actions">
+          <button class="btn btn-ghost btn-sm" data-test="${ch.id}" title="检测连通性">${icon('zap')}</button>
+          <button class="btn btn-ghost btn-sm" data-edit="${ch.id}" title="编辑">${icon('edit')}</button>
+          <button class="btn btn-ghost btn-sm" data-del="${ch.id}" title="删除">${icon('trash')}</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function bindChannelRows() {
+  $$('[data-toggle]').forEach(b => {
+    b.onclick = async () => {
+      const ch = S.channels.find(x => String(x.id) === b.dataset.toggle);
+      const next = b.getAttribute('aria-checked') !== 'true';
+      b.disabled = true;
+      try {
+        await api(`/api/admin/channels/${ch.id}/toggle`, { method: 'POST', body: { enabled: next } });
+        ch.enabled = next;
+        toast(next ? '渠道已启用' : '渠道已停用', 'ok');
+        go('channels');
+      } catch (e) {
+        toast(e.message, 'err');
+        b.disabled = false;
+      }
+    };
+  });
+  $$('[data-edit]').forEach(b => b.onclick = () => {
+    channelModal(S.channels.find(x => String(x.id) === b.dataset.edit));
+  });
+  $$('[data-del]').forEach(b => b.onclick = () => {
+    const ch = S.channels.find(x => String(x.id) === b.dataset.del);
+    confirmDialog('删除渠道', `确定删除 <b>${esc(ch.name)}</b>？删除后指向该渠道的请求会自动切到其他渠道。`, '删除', async () => {
+      await api(`/api/admin/channels/${ch.id}`, { method: 'DELETE' });
+      toast('渠道已删除', 'ok');
+      go('channels');
+    });
+  });
+  $$('[data-test]').forEach(b => b.onclick = async () => {
+    const old = b.innerHTML;
+    b.disabled = true;
+    b.innerHTML = icon('refresh');
+    try {
+      const r = await api(`/api/admin/channels/${b.dataset.test}/test`, { method: 'POST' });
+      if (r.ok) toast(`连接正常 · ${r.latency_ms}ms${r.message ? ' · ' + r.message : ''}`, 'ok');
+      else toast(`连接失败：${r.message}`, 'err');
+      go('channels');
+    } catch (e) {
+      toast(e.message, 'err');
+      b.disabled = false;
+      b.innerHTML = old;
+    }
+  });
+}
+
+async function testAllChannels() {
+  const btn = $('#test-all');
+  btn.disabled = true;
+  btn.innerHTML = `${icon('refresh')}检测中...`;
+  try {
+    const r = await api('/api/admin/channels/test-all', { method: 'POST' });
+    toast(`检测完成：${r.ok_count}/${r.total} 个渠道正常`, r.ok_count === r.total ? 'ok' : 'err');
+    go('channels');
+  } catch (e) {
+    toast(e.message, 'err');
+    btn.disabled = false;
+    btn.innerHTML = `${icon('zap')}全部检测`;
+  }
+}
+
+function channelModal(ch) {
+  const isNew = !ch;
+  ch = ch || { name: '', type: 'openai', base_url: '', api_key: '', api_version: '', models: '', model_mapping: '', extra_headers: '', weight: 1, priority: 0, timeout: 0, enabled: true };
+
+  const body = `
+    <div class="form-row">
+      <label class="field"><span>渠道名称 *</span>
+        <input name="name" value="${esc(ch.name)}" placeholder="例如：OpenAI 官方">
+      </label>
+      <label class="field"><span>渠道类型</span>
+        <select name="type">
+          ${Object.entries(CH_TYPES).map(([k, v]) => `<option value="${k}" ${ch.type === k ? 'selected' : ''}>${v}</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    <label class="field"><span>接口地址 *</span>
+      <input name="base_url" value="${esc(ch.base_url)}" placeholder="https://api.openai.com 或 https://api.openai.com/v1">
+    </label>
+    <label class="field"><span>API Key</span>
+      <textarea name="api_key" rows="2" placeholder="sk-xxxx（多个 Key 每行一个）" spellcheck="false">${esc(ch.api_key)}</textarea>
+      <em class="hint">可填多个 Key（换行或逗号分隔）：请求按顺序轮换分摊，某个 Key 返回 401/403/429 时自动换下一个。</em>
+    </label>
+    <div class="form-row-3">
+      <label class="field"><span>优先级</span><input name="priority" type="number" value="${ch.priority}"></label>
+      <label class="field"><span>权重</span><input name="weight" type="number" min="1" value="${ch.weight}"></label>
+      <label class="field"><span>超时（秒）</span><input name="timeout" type="number" min="0" value="${ch.timeout}"></label>
+    </div>
+
+    <div class="field">
+      <span>模型映射 <em class="opt">可选</em></span>
+      <div class="mm-rows" id="mm-rows"></div>
+      <div class="mm-tools">
+        <button type="button" class="btn btn-sm" id="mm-add">${icon('plus')}添加一条映射</button>
+        <button type="button" class="btn btn-sm" id="mm-fetch">${icon('download')}从上游获取模型</button>
+        <span class="mm-fetch-state" id="mm-fetch-state"></span>
+      </div>
+      <em class="hint">左边填客户端请求的模型名，右边填上游实际部署的模型名（可从上游列表里选）。不填映射时，该渠道接受全部模型。</em>
+      <em class="hint" id="mm-derived" style="color:var(--brand-ink)"></em>
+    </div>
+
+    <label class="field azure-field" style="display:none"><span>Azure API 版本</span>
+      <input name="api_version" value="${esc(ch.api_version)}" placeholder="2024-02-01">
+      <em class="hint">留空则使用 2024-02-01</em>
+    </label>
+
+    <details class="adv">
+      <summary>高级设置<span class="adv-state" id="adv-state"></span></summary>
+      <div class="adv-body">
+        <label class="field"><span>支持的模型</span>
+          <input name="models" value="${esc(ch.models)}" placeholder="gpt-4o,gpt-4o-mini 或 gpt-*">
+          <em class="hint">映射左侧的名字会自动算作支持。留空时：配了映射就只接受映射里的名字，没配映射则接受全部模型。需要 <code>gpt-*</code> 通配时才用得上这里。</em>
+        </label>
+        <label class="field" style="margin-bottom:2px"><span>额外请求头</span>
+          <textarea name="extra_headers" placeholder='{"X-Custom":"value"}'>${esc(ch.extra_headers)}</textarea>
+        </label>
+      </div>
+    </details>
+    <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer">
+      <button type="button" class="switch" id="ch-enabled" aria-checked="${ch.enabled}"></button>
+      启用该渠道
+    </label>
+    <div class="form-error" data-err style="margin-top:12px"></div>
+    <div class="callout">${icon('info')}<div>模型名与请求头等不常用的配置都在「高级设置」里；Anthropic 渠道会自动把 <code>/v1/chat/completions</code> 转成 Messages 协议。</div></div>`;
+
+  openModal({
+    title: isNew ? '添加渠道' : '编辑渠道',
+    body,
+    wide: true,
+    footer: `<button class="btn" data-cancel>取消</button><button class="btn btn-primary" data-save>${isNew ? '创建' : '保存'}</button>`,
+    onMount(el, close) {
+      let enabled = ch.enabled;
+      const sw = $('#ch-enabled', el);
+      sw.onclick = () => {
+        enabled = !enabled;
+        sw.setAttribute('aria-checked', String(enabled));
+      };
+
+      // 只有 Azure 类型才需要 API 版本
+      const typeSel = el.querySelector('[name=type]');
+      const azureField = el.querySelector('.azure-field');
+      const syncType = () => { azureField.style.display = typeSel.value === 'azure' ? '' : 'none'; };
+      typeSel.addEventListener('change', syncType);
+      syncType();
+
+      // 高级设置里已有配置时自动展开，避免把旧配置藏起来
+      const adv = el.querySelector('details.adv');
+      const advState = $('#adv-state', el);
+      const advFilled = !!el.querySelector('[name=models]').value.trim() || !!el.querySelector('[name=extra_headers]').value.trim();
+      if (advFilled) {
+        adv.open = true;
+        advState.textContent = '已配置';
+      }
+
+      // ---- 模型映射：一行一对输入框 ----
+      const mmBox = $('#mm-rows', el);
+      const addMMRow = (from = '', to = '') => {
+        const row = document.createElement('div');
+        row.className = 'mm-row';
+        row.innerHTML = `
+          <input class="mm-from" placeholder="对外模型名，如 gpt-4o" value="${esc(from)}" spellcheck="false">
+          <span class="mm-arrow">${icon('arrowRight')}</span>
+          <span class="mm-cell">
+            <input class="mm-to" placeholder="上游模型名，如 gpt-4o-2024-08-06" value="${esc(to)}" spellcheck="false" autocomplete="off">
+            <button type="button" class="mm-pick" title="从上游模型列表选择">${icon('chevronDown')}</button>
+          </span>
+          <button type="button" class="icon-btn mm-del" title="删除这条映射">${icon('x')}</button>`;
+
+        const toInput = row.querySelector('.mm-to');
+        const pickBtn = row.querySelector('.mm-pick');
+        pickBtn.onclick = async e => {
+          e.preventDefault();
+          if (!upstreamModels.length) await doFetch(true);
+          openPickMenu(toInput, upstreamModels);
+        };
+        row.querySelector('.mm-del').onclick = () => {
+          row.remove();
+          if (!mmBox.children.length) addMMRow();
+          if (typeof updateDerived === 'function') updateDerived();
+        };
+        toInput.addEventListener('focus', () => { if (upstreamModels.length) openPickMenu(toInput, upstreamModels); });
+        toInput.addEventListener('input', () => { if (pickMenuEl) openPickMenu(toInput, upstreamModels); });
+
+        // 在最后一行的输入框里回车 = 新增一行
+        row.querySelectorAll('input').forEach(inp => {
+          inp.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (row === mmBox.lastElementChild) addMMRow();
+            }
+          });
+        });
+        mmBox.appendChild(row);
+        return row;
+      };
+
+      let preset = [];
+      try {
+        preset = Object.entries(JSON.parse(ch.model_mapping || '{}') || {});
+      } catch (e) { preset = []; }
+      if (preset.length) preset.forEach(([k, v]) => addMMRow(k, String(v)));
+      else addMMRow();
+
+      const derivedEl = $('#mm-derived', el);
+      const updateDerived = () => {
+        const names = Array.from(mmBox.children)
+          .map(r => r.querySelector('.mm-from').value.trim())
+          .filter(Boolean);
+        derivedEl.textContent = names.length
+          ? `✓ 这些名字会自动算作本渠道支持的模型：${names.join('、')}`
+          : '';
+      };
+      mmBox.addEventListener('input', updateDerived);
+      updateDerived();
+
+      $('#mm-add', el).onclick = () => {
+        const row = addMMRow();
+        row.querySelector('.mm-from').focus();
+        updateDerived();
+      };
+
+      // ---- 从上游拉取模型清单，填进 datalist 供下拉选择 ----
+      const fetchBtn = $('#mm-fetch', el);
+      const fetchState = $('#mm-fetch-state', el);
+      const applyModels = (list) => {
+        upstreamModels = list;
+        el.querySelectorAll('.mm-to').forEach(inp => {
+          inp.placeholder = list.length ? '点右侧箭头选择上游模型' : '上游模型名，如 gpt-4o-2024-08-06';
+        });
+      };
+      const doFetch = async (silent = false) => {
+        const g = n => el.querySelector(`[name=${n}]`);
+        const baseURL = g('base_url').value.trim();
+        const key = g('api_key').value.trim();
+        if (!baseURL || !key) {
+          if (!silent) toast(baseURL ? '先填写 API Key' : '先填写接口地址', 'err');
+          return;
+        }
+        const old = fetchBtn.innerHTML;
+        fetchBtn.disabled = true;
+        fetchBtn.innerHTML = `${icon('refresh')}获取中...`;
+        if (!silent) fetchState.textContent = '';
+        try {
+          const r = await api('/api/admin/channel-models', {
+            method: 'POST',
+            body: {
+              type: g('type').value,
+              base_url: baseURL,
+              api_key: key,
+              api_version: g('api_version').value.trim(),
+            },
+          });
+          const list = r.items || [];
+          applyModels(list);
+          fetchState.textContent = list.length
+            ? `已获取 ${list.length} 个模型，点右侧箭头选择`
+            : '上游没有返回模型列表，可手动填写';
+          if (!silent) toast(`已获取 ${list.length} 个模型`, list.length ? 'ok' : 'err');
+        } catch (e) {
+          fetchState.textContent = '获取失败：' + e.message;
+          if (!silent) toast(e.message, 'err');
+        } finally {
+          fetchBtn.disabled = false;
+          fetchBtn.innerHTML = old;
+        }
+      };
+      fetchBtn.onclick = () => doFetch(false);
+      // 编辑已有渠道时自动拉一次，省得每次点
+      if (ch.base_url && ch.api_key) setTimeout(() => doFetch(true), 250);
+
+      const collectMM = () => {
+        const out = {};
+        let bad = '', badRow = null;
+        Array.from(mmBox.children).forEach((row, i) => {
+          const from = row.querySelector('.mm-from').value.trim();
+          const to = row.querySelector('.mm-to').value.trim();
+          if (!from && !to) return;
+          if (!from || !to) {
+            if (!bad) {
+              bad = `第 ${i + 1} 条映射只填了一半：左右两边都要填，或整行留空`;
+              badRow = row;
+            }
+            return;
+          }
+          out[from] = to;
+        });
+        return { out, bad, badRow };
+      };
+
+      $('[data-cancel]', el).onclick = close;
+      $('[data-save]', el).onclick = async () => {
+        const g = n => el.querySelector(`[name=${n}]`);
+        const mm = collectMM();
+        $$('.mm-row', el).forEach(r => r.classList.remove('err'));
+        if (mm.bad) {
+          if (mm.badRow) {
+            mm.badRow.classList.add('err');
+            const empty = mm.badRow.querySelector('.mm-from').value.trim()
+              ? mm.badRow.querySelector('.mm-to')
+              : mm.badRow.querySelector('.mm-from');
+            empty.focus();
+            mm.badRow.scrollIntoView({ block: 'center' });
+          }
+          return ($('[data-err]', el).textContent = mm.bad);
+        }
+        const payload = {
+          name: g('name').value.trim(),
+          type: g('type').value,
+          base_url: g('base_url').value.trim(),
+          api_key: g('api_key').value.trim(),
+          api_version: g('api_version').value.trim(),
+          models: g('models').value.trim(),
+          model_mapping: mm.out,
+          extra_headers: g('extra_headers').value.trim(),
+          priority: Number(g('priority').value) || 0,
+          weight: Number(g('weight').value) || 1,
+          timeout: Number(g('timeout').value) || 0,
+          enabled,
+        };
+        if (!payload.name) return ($('[data-err]', el).textContent = '请填写渠道名称');
+        if (!payload.base_url) return ($('[data-err]', el).textContent = '请填写接口地址');
+        const btn = $('[data-save]', el);
+        btn.disabled = true;
+        try {
+          if (isNew) await api('/api/admin/channels', { method: 'POST', body: payload });
+          else await api(`/api/admin/channels/${ch.id}`, { method: 'PUT', body: payload });
+          toast(isNew ? '渠道已创建' : '渠道已保存', 'ok');
+          close();
+          go('channels');
+        } catch (e) {
+          $('[data-err]', el).textContent = e.message;
+          btn.disabled = false;
+        }
+      };
+    },
+  });
+}
+
+/* =========================================================
+   11. 令牌
+   ========================================================= */
+function maskKey(k) {
+  if (!k) return '';
+  if (k.length <= 12) return k;
+  return k.slice(0, 7) + '••••••••' + k.slice(-4);
+}
+
+function tokenAbnormal(t) {
+  return !t.enabled || (t.expires_at && t.expires_at < Date.now()) || (t.quota > 0 && t.used_quota >= t.quota);
+}
+
+function tokenBadge(t) {
+  if (!t.enabled) return '<span class="badge dot">已禁用</span>';
+  if (t.expires_at && t.expires_at < Date.now()) return '<span class="badge err dot">已过期</span>';
+  if (t.quota > 0 && t.used_quota >= t.quota) return '<span class="badge warn dot">额度用尽</span>';
+  return '<span class="badge ok dot">可用</span>';
+}
+
+async function renderTokens() {
+  const { items } = await api('/api/admin/tokens');
+  S.tokens = items || [];
+
+  $('#topbar-actions').innerHTML = `<button class="btn btn-primary btn-sm" id="add-token">${icon('plus')}创建令牌</button>`;
+  $('#add-token').onclick = () => tokenModal(null);
+
+  if (!S.tokens.length) {
+    $('#view').innerHTML = `<div class="card"><div class="empty">
+      <div class="icon">${icon('key')}</div>
+      <h4>还没有令牌</h4>
+      <p>令牌是发给调用方的密钥，可以单独设置额度、过期时间、可用模型与限流。</p>
+      <button class="btn btn-primary" id="empty-token">${icon('plus')}创建第一个令牌</button>
+    </div></div>`;
+    $('#empty-token').onclick = () => tokenModal(null);
+    return;
+  }
+
+  $('#view').innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <div class="search-wrap">${icon('search')}<input id="tk-q" placeholder="搜索令牌名称或备注"></div>
+        <select id="tk-status">
+          <option value="">全部状态</option>
+          <option value="on">可用</option>
+          <option value="off">已禁用</option>
+          <option value="empty">额度用尽</option>
+        </select>
+        <div class="spacer"></div>
+        <span style="font-size:12.3px;color:var(--muted)">共 ${S.tokens.length} 个令牌</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr>
+            <th style="width:44px">启用</th><th>名称</th><th>密钥</th><th>已用 / 额度</th>
+            <th>限速</th><th>过期时间</th><th>最近使用</th><th class="th-right">操作</th>
+          </tr></thead>
+          <tbody id="tk-body">${tokenRows(S.tokens)}</tbody>
+        </table>
+      </div>
+    </div>`;
+
+  bindTokenRows();
+  const filter = () => {
+    const q = $('#tk-q').value.trim().toLowerCase();
+    const st = $('#tk-status').value;
+    const list = S.tokens.filter(t => {
+      if (st === 'on' && (!t.enabled || (t.quota > 0 && t.used_quota >= t.quota))) return false;
+      if (st === 'off' && t.enabled) return false;
+      if (st === 'empty' && !(t.quota > 0 && t.used_quota >= t.quota)) return false;
+      if (q && !(`${t.name} ${t.note} ${t.key}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    $('#tk-body').innerHTML = tokenRows(list);
+    bindTokenRows();
+  };
+  $('#tk-q').oninput = filter;
+  $('#tk-status').onchange = filter;
+}
+
+function tokenRows(list) {
+  if (!list.length) return `<tr><td colspan="8"><div class="empty-sm">没有匹配的令牌</div></td></tr>`;
+  return list.map(t => {
+    const pct = t.quota > 0 ? Math.min(100, (t.used_quota / t.quota) * 100) : 0;
+    const cls = pct >= 100 ? 'danger' : pct >= 80 ? 'warn' : '';
+    return `<tr>
+      <td><button class="switch" data-tk-toggle="${t.id}" aria-checked="${t.enabled}"></button></td>
+      <td>
+        <div class="cell-title">${esc(t.name)}${tokenAbnormal(t) ? ' ' + tokenBadge(t) : ''}</div>
+        <div class="cell-sub">${esc(t.note || '—')}</div>
+      </td>
+      <td>
+        <div style="display:flex;align-items:center;gap:2px">
+          <span class="mono" data-keyview="${t.id}">${esc(maskKey(t.key))}</span>
+          <button class="icon-btn" data-reveal="${t.id}" title="显示 / 隐藏">${icon('eye')}</button>
+          <button class="icon-btn" data-copykey="${esc(t.key)}" title="复制">${icon('copy')}</button>
+        </div>
+      </td>
+      <td>
+        <div class="num" style="font-size:12.3px">${fmtNum(t.used_quota)} <span class="muted">/ ${t.quota > 0 ? fmtNum(t.quota) : '∞'}</span></div>
+        ${t.quota > 0 ? `<div class="progress ${cls}" style="margin-top:6px"><i style="width:${pct}%"></i></div>` : ''}
+      </td>
+      <td class="num">${t.rate_limit > 0 ? t.rate_limit + ' 次/分' : '<span class="muted">不限</span>'}</td>
+      <td class="cell-sub">${t.expires_at ? fmtTime(t.expires_at) : '永不'}</td>
+      <td class="cell-sub">${ago(t.last_used_at)}</td>
+      <td>
+        <div class="actions">
+          <button class="btn btn-ghost btn-sm" data-edit-token="${t.id}" title="编辑">${icon('edit')}</button>
+          <button class="btn btn-ghost btn-sm" data-reset-token="${t.id}" title="重置用量">${icon('refresh')}</button>
+          <button class="btn btn-ghost btn-sm" data-del-token="${t.id}" title="删除">${icon('trash')}</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function bindTokenRows() {
+  $$('[data-tk-toggle]').forEach(b => {
+    b.onclick = async () => {
+      const t = S.tokens.find(x => String(x.id) === b.dataset.tkToggle);
+      const next = b.getAttribute('aria-checked') !== 'true';
+      b.disabled = true;
+      try {
+        await api(`/api/admin/tokens/${t.id}/toggle`, { method: 'POST', body: { enabled: next } });
+        toast(next ? '令牌已启用' : '令牌已禁用', 'ok');
+        go('tokens');
+      } catch (e) {
+        toast(e.message, 'err');
+        b.disabled = false;
+      }
+    };
+  });
+  $$('[data-reveal]').forEach(b => {
+    b.onclick = () => {
+      const t = S.tokens.find(x => String(x.id) === b.dataset.reveal);
+      const span = $(`[data-keyview="${t.id}"]`);
+      const hidden = span.textContent.includes('••');
+      span.textContent = hidden ? t.key : maskKey(t.key);
+      b.innerHTML = icon(hidden ? 'eyeOff' : 'eye');
+    };
+  });
+  $$('[data-copykey]').forEach(b => b.onclick = () => copy(b.dataset.copykey));
+  $$('[data-edit-token]').forEach(b => b.onclick = () => {
+    tokenModal(S.tokens.find(x => String(x.id) === b.dataset.editToken));
+  });
+  $$('[data-del-token]').forEach(b => b.onclick = () => {
+    const t = S.tokens.find(x => String(x.id) === b.dataset.delToken);
+    confirmDialog('删除令牌', `确定删除 <b>${esc(t.name)}</b>？使用该 Key 的调用方会立即失效。`, '删除', async () => {
+      await api(`/api/admin/tokens/${t.id}`, { method: 'DELETE' });
+      toast('令牌已删除', 'ok');
+      go('tokens');
+    });
+  });
+  $$('[data-reset-token]').forEach(b => b.onclick = () => {
+    const t = S.tokens.find(x => String(x.id) === b.dataset.resetToken);
+    confirmDialog('重置用量', `将 <b>${esc(t.name)}</b> 的已用额度归零？`, '重置', async () => {
+      await api(`/api/admin/tokens/${t.id}/reset`, { method: 'POST' });
+      toast('用量已重置', 'ok');
+      go('tokens');
+    });
+  });
+}
+
+function tokenModal(t) {
+  const isNew = !t;
+  t = t || { name: '', quota: 0, expires_at: 0, allowed_models: '', rate_limit: 0, enabled: true, note: '' };
+
+  const body = `
+    <label class="field"><span>令牌名称 *</span>
+      <input name="name" value="${esc(t.name)}" placeholder="例如：后端服务-生产">
+    </label>
+    <div class="form-row">
+      <label class="field"><span>额度（Token）</span>
+        <input name="quota" type="number" min="0" value="${t.quota || 0}">
+        <em class="hint">0 表示不限制</em>
+      </label>
+      <label class="field"><span>限速（次/分钟）</span>
+        <input name="rate_limit" type="number" min="0" value="${t.rate_limit || 0}">
+        <em class="hint">0 表示不限制</em>
+      </label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>过期时间</span>
+        <input name="expires_at" type="datetime-local" value="${toLocalInput(t.expires_at)}">
+        <em class="hint">留空为永不过期</em>
+      </label>
+      <label class="field"><span>允许的模型</span>
+        <input name="allowed_models" value="${esc(t.allowed_models)}" placeholder="gpt-4o,claude-*">
+        <em class="hint">留空为全部模型</em>
+      </label>
+    </div>
+    <label class="field"><span>备注</span>
+      <input name="note" value="${esc(t.note)}" placeholder="可选，方便识别">
+    </label>
+    <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer">
+      <button type="button" class="switch" id="tk-enabled" aria-checked="${t.enabled}"></button>
+      启用该令牌
+    </label>
+    <div class="form-error" data-err style="margin-top:12px"></div>`;
+
+  openModal({
+    title: isNew ? '创建令牌' : '编辑令牌',
+    body,
+    footer: `<button class="btn" data-cancel>取消</button><button class="btn btn-primary" data-save>${isNew ? '创建' : '保存'}</button>`,
+    onMount(el, close) {
+      let enabled = t.enabled;
+      const sw = $('#tk-enabled', el);
+      sw.onclick = () => { enabled = !enabled; sw.setAttribute('aria-checked', String(enabled)); };
+      $('[data-cancel]', el).onclick = close;
+      $('[data-save]', el).onclick = async () => {
+        const g = n => el.querySelector(`[name=${n}]`);
+        const exp = g('expires_at').value;
+        const payload = {
+          name: g('name').value.trim(),
+          quota: Number(g('quota').value) || 0,
+          rate_limit: Number(g('rate_limit').value) || 0,
+          expires_at: exp ? new Date(exp).getTime() : 0,
+          allowed_models: g('allowed_models').value.trim(),
+          note: g('note').value.trim(),
+          enabled,
+        };
+        if (!payload.name) return ($('[data-err]', el).textContent = '请填写令牌名称');
+        const btn = $('[data-save]', el);
+        btn.disabled = true;
+        try {
+          const saved = isNew
+            ? await api('/api/admin/tokens', { method: 'POST', body: payload })
+            : await api(`/api/admin/tokens/${t.id}`, { method: 'PUT', body: payload });
+          close();
+          if (isNew) showKeyDialog(saved);
+          else { toast('令牌已保存', 'ok'); go('tokens'); }
+        } catch (e) {
+          $('[data-err]', el).textContent = e.message;
+          btn.disabled = false;
+        }
+      };
+    },
+  });
+}
+
+function showKeyDialog(t) {
+  const snippet = `curl ${location.origin}/v1/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${t.key}" \\
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'`;
+  openModal({
+    title: '令牌创建成功',
+    body: `
+      <div class="callout">${icon('info')}<div>请立即复制保存。密钥随时可在列表中查看，但不要提交到代码仓库。</div></div>
+      <label class="field" style="margin-top:14px"><span>API Key</span>
+        <input value="${esc(t.key)}" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px">
+      </label>
+      <div class="code"><button class="code-copy" data-copy="${esc(snippet)}">复制</button>${esc(snippet)}</div>`,
+    footer: `<button class="btn" data-copykey>${icon('copy')}复制密钥</button><button class="btn btn-primary" data-done>完成</button>`,
+    onMount(el, close) {
+      $('[data-copykey]', el).onclick = () => copy(t.key);
+      $('[data-copy]', el).onclick = () => copy(snippet);
+      $('[data-done]', el).onclick = () => { close(); go('tokens'); };
+    },
+  });
+}
+
+/* =========================================================
+   12. 日志
+   ========================================================= */
+async function renderLogs() {
+  const f = S.logs;
+  const qs = new URLSearchParams({ page: f.page, size: f.size });
+  if (f.status) qs.set('status', f.status);
+  if (f.q) qs.set('q', f.q);
+  if (f.token_id) qs.set('token_id', f.token_id);
+  if (f.channel_id) qs.set('channel_id', f.channel_id);
+  const from = rangeFrom(f.range);
+  if (from) qs.set('from', from);
+
+  const [{ items, total }, tokensRes, channelsRes] = await Promise.all([
+    api('/api/admin/logs?' + qs.toString()),
+    api('/api/admin/tokens'),
+    api('/api/admin/channels'),
+  ]);
+  S.logItems = items || [];
+  const pages = Math.max(1, Math.ceil(total / f.size));
+
+  $('#topbar-actions').innerHTML = `
+    <button class="btn btn-sm" id="export-logs">${icon('download')}导出 CSV</button>
+    <button class="btn btn-sm" id="refresh-logs">${icon('refresh')}刷新</button>`;
+  $('#refresh-logs').onclick = () => go('logs');
+  $('#export-logs').onclick = () => {
+    const q = new URLSearchParams();
+    if (f.status) q.set('status', f.status);
+    if (f.q) q.set('q', f.q);
+    if (f.token_id) q.set('token_id', f.token_id);
+    if (f.channel_id) q.set('channel_id', f.channel_id);
+    if (from) q.set('from', from);
+    window.location = '/api/admin/logs/export?' + q.toString();
+  };
+
+  const ranges = [['today', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天'], ['all', '全部']];
+
+  $('#view').innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <div class="search-wrap">${icon('search')}<input id="log-q" placeholder="搜索模型 / 错误 / 令牌..." value="${esc(f.q)}"></div>
+        <div class="segmented" id="log-range">
+          ${ranges.map(([k, v]) => `<button data-range="${k}" class="${f.range === k ? 'on' : ''}">${v}</button>`).join('')}
+        </div>
+        <select id="log-status">
+          <option value="">全部状态</option>
+          <option value="ok" ${f.status === 'ok' ? 'selected' : ''}>成功</option>
+          <option value="error" ${f.status === 'error' ? 'selected' : ''}>失败</option>
+        </select>
+        <select id="log-token">
+          <option value="">全部令牌</option>
+          ${(tokensRes.items || []).map(t => `<option value="${t.id}" ${String(f.token_id) === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+        </select>
+        <select id="log-channel">
+          <option value="">全部渠道</option>
+          ${(channelsRes.items || []).map(c => `<option value="${c.id}" ${String(f.channel_id) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr>
+            <th>时间</th><th>令牌</th><th>渠道</th><th>模型</th>
+            <th>Token</th><th>耗时</th><th>状态</th><th>说明</th>
+          </tr></thead>
+          <tbody>
+            ${items.length ? items.map(l => `
+              <tr class="clickable" data-log="${l.id}">
+                <td class="cell-sub nowrap">${fmtTime(l.created_at)}</td>
+                <td class="nowrap">${esc(l.token_name || '—')}</td>
+                <td class="nowrap">${esc(l.channel_name || '—')}</td>
+                <td class="nowrap"><span class="mono">${esc(l.model || '—')}</span>
+                  ${l.stream ? ' <span class="badge">流</span>' : ''}
+                  ${l.retries > 0 ? ` <span class="badge warn">重试 ${l.retries}</span>` : ''}
+                </td>
+                <td class="num nowrap">${fmtNum(l.total_tokens)}
+                  <div class="cell-sub">${fmtNum(l.prompt_tokens)} / ${fmtNum(l.completion_tokens)}</div>
+                </td>
+                <td class="num nowrap">${l.latency_ms}ms
+                  ${l.first_byte_ms > 0 && l.status < 400 ? `<div class="cell-sub">首字 ${l.first_byte_ms}ms</div>` : ''}
+                </td>
+                <td>${l.status >= 400 || l.status === 0
+      ? `<span class="badge err">${l.status || 'ERR'}</span>`
+      : `<span class="badge ok">${l.status}</span>`}</td>
+                <td class="cell-sub" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.error)}">${esc(l.error || '')}</td>
+              </tr>`).join('')
+      : `<tr><td colspan="8"><div class="empty"><div class="icon">${icon('inbox')}</div><h4>没有匹配的记录</h4><p>换个时间范围或清空筛选条件试试。</p></div></td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span>共 ${fmtNum(total)} 条 · 第 ${f.page} / ${pages} 页</span>
+        <div class="pages">
+          <button class="page-btn" id="prev-page" ${f.page <= 1 ? 'disabled' : ''}>${icon('left')}</button>
+          ${pageButtons(f.page, pages)}
+          <button class="page-btn" id="next-page" ${f.page >= pages ? 'disabled' : ''}>${icon('right')}</button>
+        </div>
+      </div>
+    </div>`;
+
+  $$('[data-log]').forEach(tr => {
+    tr.onclick = () => {
+      const item = S.logItems.find(x => String(x.id) === tr.dataset.log);
+      if (item) openLogDrawer(item);
+    };
+  });
+  $('#log-status').onchange = e => { S.logs.status = e.target.value; S.logs.page = 1; go('logs'); };
+  $('#log-token').onchange = e => { S.logs.token_id = e.target.value; S.logs.page = 1; go('logs'); };
+  $('#log-channel').onchange = e => { S.logs.channel_id = e.target.value; S.logs.page = 1; go('logs'); };
+  $$('[data-range]').forEach(b => b.onclick = () => { S.logs.range = b.dataset.range; S.logs.page = 1; go('logs'); });
+
+  let timer;
+  $('#log-q').oninput = e => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { S.logs.q = e.target.value.trim(); S.logs.page = 1; go('logs'); }, 420);
+  };
+  $('#prev-page').onclick = () => { S.logs.page = Math.max(1, S.logs.page - 1); go('logs'); };
+  $('#next-page').onclick = () => { S.logs.page = Math.min(pages, S.logs.page + 1); go('logs'); };
+  $$('[data-gopage]').forEach(b => b.onclick = () => { S.logs.page = Number(b.dataset.gopage); go('logs'); });
+}
+
+function pageButtons(cur, total) {
+  const out = [];
+  const push = p => out.push(`<button class="page-btn ${p === cur ? 'on' : ''}" data-gopage="${p}">${p}</button>`);
+  if (total <= 7) {
+    for (let i = 1; i <= total; i++) push(i);
+  } else if (cur <= 4) {
+    for (let i = 1; i <= 5; i++) push(i);
+    out.push('<span class="muted" style="padding:0 4px">…</span>');
+    push(total);
+  } else if (cur >= total - 3) {
+    push(1);
+    out.push('<span class="muted" style="padding:0 4px">…</span>');
+    for (let i = total - 4; i <= total; i++) push(i);
+  } else {
+    push(1);
+    out.push('<span class="muted" style="padding:0 4px">…</span>');
+    for (let i = cur - 1; i <= cur + 1; i++) push(i);
+    out.push('<span class="muted" style="padding:0 4px">…</span>');
+    push(total);
+  }
+  return out.join('');
+}
+
+function openLogDrawer(l) {
+  const ok = l.status > 0 && l.status < 400;
+  openDrawer({
+    title: '调用详情',
+    body: `
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:18px">
+        <span class="badge ${ok ? 'ok' : 'err'}" style="height:24px;font-size:12px">${l.status || 'ERR'} ${ok ? '成功' : '失败'}</span>
+        <span class="mono" style="color:var(--muted)">${esc(l.path || '')}</span>
+      </div>
+
+      <div class="section-title">概览</div>
+      <dl class="dl">
+        <dt>时间</dt><dd>${fmtTime(l.created_at)}</dd>
+        <dt>耗时</dt><dd>${l.latency_ms} ms${l.first_byte_ms > 0 ? ` · 首字 ${l.first_byte_ms} ms` : ''}</dd>
+        <dt>流式</dt><dd>${l.stream ? '是' : '否'}${l.retries > 0 ? ` · 重试 ${l.retries} 次` : ''}</dd>
+        <dt>客户端</dt><dd class="mono">${esc(l.client_ip || '—')}</dd>
+      </dl>
+
+      <div class="section-title">路由</div>
+      <dl class="dl">
+        <dt>令牌</dt><dd>${esc(l.token_name || '—')}</dd>
+        <dt>渠道</dt><dd>${esc(l.channel_name || '—')}</dd>
+        <dt>请求模型</dt><dd class="mono">${esc(l.model || '—')}</dd>
+        <dt>上游模型</dt><dd class="mono">${esc(l.upstream_model || l.model || '—')}</dd>
+      </dl>
+
+      <div class="section-title">用量</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
+        ${[['输入', l.prompt_tokens], ['输出', l.completion_tokens], ['合计', l.total_tokens]].map(([k, v]) => `
+          <div style="background:var(--surface-2);border:1px solid var(--line-2);border-radius:10px;padding:10px 12px">
+            <div style="font-size:11.5px;color:var(--muted)">${k}</div>
+            <div style="font-size:17px;font-weight:640;font-variant-numeric:tabular-nums">${fmtNum(v)}</div>
+          </div>`).join('')}
+      </div>
+
+      ${l.error ? `<div class="section-title">错误信息</div>
+        <div class="code" style="white-space:pre-wrap;word-break:break-all">${esc(l.error)}</div>
+        <div style="margin-top:10px"><button class="btn btn-sm" data-copy="${esc(l.error)}">${icon('copy')}复制错误</button></div>` : ''}
+
+      <div style="margin-top:22px">
+        <button class="btn btn-sm" data-copy="${esc(JSON.stringify(l, null, 2))}">${icon('code')}复制原始 JSON</button>
+      </div>`,
+  });
+  $$('#drawer-root [data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy));
+}
+
+/* =========================================================
+   13. 调试台
+   ========================================================= */
+async function renderPlayground() {
+  const [{ items: tokens }, { items: channels }] = await Promise.all([
+    api('/api/admin/tokens'),
+    api('/api/admin/channels'),
+  ]);
+  S.tokens = tokens || [];
+  const enabledTokens = S.tokens.filter(t => t.enabled);
+
+  $('#topbar-actions').innerHTML = `<button class="btn btn-sm" id="pg-clear">${icon('trash')}清空对话</button>`;
+
+  if (!enabledTokens.length) {
+    $('#view').innerHTML = `<div class="card"><div class="empty">
+      <div class="icon">${icon('key')}</div>
+      <h4>先创建一个令牌</h4>
+      <p>调试台需要用一个可用的令牌来调用 /v1 接口。</p>
+      <button class="btn btn-primary" data-goto="tokens">${icon('plus')}去创建令牌</button>
+    </div></div>`;
+    bindCommon();
+    return;
+  }
+
+  if (!S.play.tokenId || !enabledTokens.find(t => String(t.id) === String(S.play.tokenId))) {
+    S.play.tokenId = String(enabledTokens[0].id);
+  }
+
+  $('#view').innerHTML = `
+    <div class="pg">
+      <div class="pg-side">
+        <div class="card">
+          <div class="card-head"><h3>${icon('settings')}参数</h3></div>
+          <div class="card-pad">
+            <label class="field"><span>调用令牌</span>
+              <select id="pg-token">
+                ${enabledTokens.map(t => `<option value="${t.id}" ${String(t.id) === String(S.play.tokenId) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field"><span>模型</span>
+              <select id="pg-model"><option value="">加载中...</option></select>
+            </label>
+            <label class="field"><span>系统提示（可选）</span>
+              <textarea id="pg-system" placeholder="你是一个简洁的助手">${esc(S.play.system)}</textarea>
+            </label>
+            <label class="field"><span>温度 <b id="pg-temp-val" style="color:var(--ink)">${S.play.temperature}</b></span>
+              <input id="pg-temp" type="range" min="0" max="2" step="0.1" value="${S.play.temperature}" style="width:100%;accent-color:var(--brand)">
+            </label>
+            <label class="field"><span>最大 Token</span>
+              <input id="pg-maxtok" type="number" min="1" max="32768" value="${S.play.maxTokens}">
+            </label>
+            <div class="callout" style="font-size:12px">${icon('info')}<div>请求会真实消耗令牌额度，走完整的网关链路。</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card pg-main">
+        <div class="card-head">
+          <h3>${icon('terminal')}对话</h3>
+          <div class="aside" id="pg-usage">${channels.length} 个渠道在线</div>
+        </div>
+        <div class="pg-log" id="pg-log"></div>
+        <div class="pg-input">
+          <textarea id="pg-input" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+          <div class="pg-input-row">
+            <span class="pg-hint" id="pg-hint">流式输出</span>
+            <div class="grow"></div>
+            <button class="btn btn-primary btn-sm" id="pg-send">${icon('send')}发送</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  $('#pg-clear').onclick = () => {
+    S.play.messages = [];
+    pgRenderMessages();
+    toast('对话已清空', 'ok');
+  };
+  $('#pg-token').onchange = e => { S.play.tokenId = e.target.value; loadModels(); };
+  $('#pg-system').oninput = e => { S.play.system = e.target.value; };
+  $('#pg-temp').oninput = e => { S.play.temperature = Number(e.target.value); $('#pg-temp-val').textContent = e.target.value; };
+  $('#pg-maxtok').onchange = e => { S.play.maxTokens = Number(e.target.value) || 1024; };
+  $('#pg-send').onclick = pgSend;
+  $('#pg-input').onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); pgSend(); }
+  };
+
+  pgRenderMessages();
+  await loadModels();
+}
+
+function pgTokenKey() {
+  const t = S.tokens.find(x => String(x.id) === String(S.play.tokenId));
+  return t ? t.key : '';
+}
+
+async function loadModels() {
+  const sel = $('#pg-model');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">加载中...</option>';
+  try {
+    const res = await fetch('/v1/models', { headers: { Authorization: 'Bearer ' + pgTokenKey() } });
+    const data = await res.json();
+    const list = (data.data || []).map(m => m.id);
+    S.play.models = list;
+    if (!list.length) {
+      sel.innerHTML = '<option value="">没有可用模型</option>';
+      return;
+    }
+    if (!S.play.model || !list.includes(S.play.model)) S.play.model = list[0];
+    sel.innerHTML = list.map(m => `<option value="${esc(m)}" ${m === S.play.model ? 'selected' : ''}>${esc(m)}</option>`).join('');
+    sel.onchange = e => { S.play.model = e.target.value; };
+  } catch (e) {
+    sel.innerHTML = '<option value="">加载失败</option>';
+  }
+}
+
+function pgRenderMessages() {
+  const log = $('#pg-log');
+  if (!log) return;
+  if (!S.play.messages.length) {
+    log.innerHTML = `<div class="empty" style="padding:40px 20px">
+      <div class="icon">${icon('terminal')}</div>
+      <h4>发一条消息试试</h4>
+      <p>请求会经过渠道选择、配额校验与用量统计，和你线上调用完全一致。</p>
+    </div>`;
+    return;
+  }
+  log.innerHTML = S.play.messages.map(m => `
+    <div class="msg ${m.role}">
+      <div class="msg-avatar">${m.role === 'user' ? '你' : 'AI'}</div>
+      <div class="msg-body">
+        <div class="msg-role">${m.role === 'user' ? '用户' : '助手'}</div>
+        <div class="msg-text">${mdLite(m.content)}</div>
+      </div>
+    </div>`).join('');
+  log.scrollTop = log.scrollHeight;
+}
+
+async function pgSend() {
+  if (S.play.busy) return;
+  const ta = $('#pg-input');
+  const text = (ta.value || '').trim();
+  if (!text) return;
+  if (!S.play.model) return toast('请先选择模型', 'err');
+
+  ta.value = '';
+  S.play.messages.push({ role: 'user', content: text });
+  pgRenderMessages();
+
+  const log = $('#pg-log');
+  const wrap = document.createElement('div');
+  wrap.className = 'msg assistant';
+  wrap.innerHTML = `<div class="msg-avatar">AI</div>
+    <div class="msg-body">
+      <div class="msg-role">助手</div>
+      <div class="msg-text typing" data-text></div>
+      <div class="msg-meta" data-meta></div>
+    </div>`;
+  log.appendChild(wrap);
+  const textEl = wrap.querySelector('[data-text]');
+  const metaEl = wrap.querySelector('[data-meta]');
+  log.scrollTop = log.scrollHeight;
+
+  S.play.busy = true;
+  const sendBtn = $('#pg-send');
+  sendBtn.disabled = true;
+  $('#pg-hint').textContent = '生成中...';
+
+  const messages = [];
+  if (S.play.system.trim()) messages.push({ role: 'system', content: S.play.system.trim() });
+  S.play.messages.forEach(m => messages.push(m));
+
+  const started = performance.now();
+  let acc = '';
+  let usage = null;
+
+  try {
+    const res = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + pgTokenKey() },
+      body: JSON.stringify({
+        model: S.play.model,
+        messages,
+        temperature: S.play.temperature,
+        max_tokens: S.play.maxTokens,
+        stream: true,
+      }),
+    });
+
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const j = await res.json();
+        msg = (j.error && j.error.message) || msg;
+      } catch (e) { }
+      throw new Error(msg);
+    }
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        chunk.split('\n').forEach(line => {
+          const t = line.trim();
+          if (!t.startsWith('data:')) return;
+          const payload = t.slice(5).trim();
+          if (!payload || payload === '[DONE]') return;
+          try {
+            const j = JSON.parse(payload);
+            if (j.usage) usage = j.usage;
+            const d = j.choices && j.choices[0] && j.choices[0].delta;
+            if (d && d.content) {
+              acc += d.content;
+              textEl.innerHTML = mdLite(acc);
+              log.scrollTop = log.scrollHeight;
+            }
+          } catch (e) { }
+        });
+      }
+    }
+
+    const ms = Math.round(performance.now() - started);
+    textEl.classList.remove('typing');
+    if (!acc) textEl.innerHTML = '<span class="muted">（空响应）</span>';
+    const tokText = usage ? `${fmtNum(usage.total_tokens)} tokens` : '用量未知';
+    metaEl.innerHTML = `<span>${ms} ms</span><span>${tokText}</span><span>${esc(S.play.model)}</span>`;
+    $('#pg-usage').textContent = usage
+      ? `本次 ${fmtNum(usage.prompt_tokens)} 输入 / ${fmtNum(usage.completion_tokens)} 输出`
+      : `${ms} ms`;
+    S.play.messages.push({ role: 'assistant', content: acc });
+  } catch (e) {
+    textEl.classList.remove('typing');
+    textEl.innerHTML = `<span style="color:var(--err)">请求失败：${esc(e.message)}</span>`;
+    metaEl.innerHTML = '';
+  } finally {
+    S.play.busy = false;
+    sendBtn.disabled = false;
+    $('#pg-hint').textContent = '流式输出';
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
+/* =========================================================
+   14. 设置
+   ========================================================= */
+async function renderSettings() {
+  const r = await api('/api/admin/settings');
+  S.settings = r.settings || {};
+  const st = S.settings;
+  const hours = Math.floor((r.uptime || 0) / 3600);
+  const mins = Math.floor(((r.uptime || 0) % 3600) / 60);
+
+  $('#view').innerHTML = `
+    <div class="grid grid-even">
+      <div>
+        <div class="card">
+          <div class="card-head"><h3>${icon('settings')}基础设置</h3><span class="aside">保存后立即生效</span></div>
+          <div class="card-pad">
+            <label class="field"><span>站点名称</span>
+              <input id="set-site" value="${esc(st.site_name || 'AI Gateway')}" maxlength="40">
+            </label>
+            <div class="form-row">
+              <label class="field"><span>失败重试次数</span>
+                <input id="set-retries" type="number" min="0" max="10" value="${esc(st.max_retries || '2')}">
+              </label>
+              <label class="field"><span>请求超时（秒）</span>
+                <input id="set-timeout" type="number" min="5" max="3600" value="${esc(st.request_timeout || '300')}">
+              </label>
+            </div>
+            <label class="field"><span>登录有效期（小时）</span>
+              <input id="set-ttl" type="number" min="1" max="8760" value="${esc(st.session_ttl_hours || '168')}">
+              <em class="hint">修改后对新登录生效，168 小时 = 7 天</em>
+            </label>
+            <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:16px">
+              <button type="button" class="switch" id="set-admin-relay" aria-checked="${st.allow_admin_relay === '1'}"></button>
+              允许管理员会话直接调用 /v1（便于调试）
+            </label>
+            <div class="form-error" id="set-err"></div>
+            <button class="btn btn-primary" id="save-settings">保存设置</button>
+          </div>
+        </div>
+
+        <div class="card mt">
+          <div class="card-head"><h3>${icon('server')}网络与出站</h3><span class="aside">适用于所有上游请求</span></div>
+          <div class="card-pad">
+            <label class="field"><span>出站代理</span>
+              <input id="set-proxy" value="${esc(st.proxy_url || '')}" placeholder="http://127.0.0.1:7890 或 socks5://...">
+              <em class="hint">留空则读取系统环境变量 HTTP_PROXY / HTTPS_PROXY</em>
+            </label>
+            <button class="btn" id="save-proxy">保存代理</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-head"><h3>${icon('shield')}修改密码</h3><span class="aside">其他设备会退出登录</span></div>
+          <div class="card-pad">
+            <label class="field"><span>当前密码</span>
+              <input id="pw-old" type="password" autocomplete="current-password">
+            </label>
+            <div class="form-row">
+              <label class="field"><span>新密码</span>
+                <input id="pw-new" type="password" autocomplete="new-password">
+              </label>
+              <label class="field"><span>确认新密码</span>
+                <input id="pw-new2" type="password" autocomplete="new-password">
+              </label>
+            </div>
+            <div class="form-error" id="pw-err"></div>
+            <button class="btn" id="save-pw">更新密码</button>
+          </div>
+        </div>
+
+        <div class="card mt">
+          <div class="card-head"><h3>${icon('database')}数据与日志</h3></div>
+          <div class="card-pad">
+            <label class="field"><span>日志保留天数</span>
+              <input id="set-retention" type="number" min="0" max="3650" value="${esc(st.log_retention_days || '30')}">
+              <em class="hint">0 表示永久保留；过期日志会定期自动清理</em>
+            </label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+              <button class="btn btn-sm" id="save-retention">保存</button>
+              <button class="btn btn-sm" id="export-all">${icon('download')}导出全部日志</button>
+              <button class="btn btn-danger btn-sm" id="wipe-logs">${icon('trash')}清空日志</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mt">
+          <div class="card-head"><h3>${icon('info')}运行信息</h3></div>
+          <div class="card-pad">
+            <div class="kv">
+              <div class="kv-row"><span>版本</span><span class="mono">v${esc(r.version)}</span></div>
+              <div class="kv-row"><span>运行时长</span><span>${hours} 小时 ${mins} 分</span></div>
+              <div class="kv-row"><span>接口地址</span><span class="mono">${esc(location.origin)}/v1</span></div>
+              <div class="kv-row"><span>数据文件</span><span class="mono">${esc(r.data_dir)}/gateway.db</span></div>
+            </div>
+            <div class="callout" style="margin-top:14px">${icon('info')}<div>备份只需复制 <code>gateway.db</code> 一个文件，渠道、令牌与日志都在里面。</div></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const adminSwitch = $('#set-admin-relay');
+  adminSwitch.onclick = () => {
+    const on = adminSwitch.getAttribute('aria-checked') !== 'true';
+    adminSwitch.setAttribute('aria-checked', String(on));
+  };
+
+  $('#save-settings').onclick = async () => {
+    const btn = $('#save-settings');
+    btn.disabled = true;
+    try {
+      await api('/api/admin/settings', {
+        method: 'PUT',
+        body: {
+          site_name: $('#set-site').value.trim(),
+          max_retries: $('#set-retries').value,
+          request_timeout: $('#set-timeout').value,
+          session_ttl_hours: $('#set-ttl').value,
+          log_retention_days: $('#set-retention').value,
+          allow_admin_relay: adminSwitch.getAttribute('aria-checked') === 'true' ? '1' : '0',
+        },
+      });
+      S.site = $('#set-site').value.trim() || 'AI Gateway';
+      $('#brand-name').textContent = S.site;
+      document.title = S.site + ' 控制台';
+      toast('设置已保存', 'ok');
+    } catch (e) {
+      $('#set-err').textContent = e.message;
+    }
+    btn.disabled = false;
+  };
+
+  $('#save-proxy').onclick = async () => {
+    const btn = $('#save-proxy');
+    btn.disabled = true;
+    try {
+      await api('/api/admin/settings', { method: 'PUT', body: { proxy_url: $('#set-proxy').value.trim() } });
+      toast('代理已更新', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+    btn.disabled = false;
+  };
+
+  $('#save-retention').onclick = async () => {
+    try {
+      await api('/api/admin/settings', { method: 'PUT', body: { log_retention_days: $('#set-retention').value } });
+      toast('已保存', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+
+  $('#export-all').onclick = () => { window.location = '/api/admin/logs/export'; };
+
+  $('#wipe-logs').onclick = () => confirmDialog(
+    '清空全部日志',
+    '将删除所有调用记录，仪表盘统计会一并清零，此操作不可恢复。渠道与令牌不受影响。',
+    '确认清空',
+    async () => {
+      await api('/api/admin/logs', { method: 'DELETE' });
+      toast('日志已清空', 'ok');
+    }
+  );
+
+  $('#save-pw').onclick = async () => {
+    const err = $('#pw-err');
+    err.textContent = '';
+    const oldPw = $('#pw-old').value;
+    const n1 = $('#pw-new').value;
+    const n2 = $('#pw-new2').value;
+    if (!oldPw) return (err.textContent = '请输入当前密码');
+    if (n1.length < 8) return (err.textContent = '新密码至少 8 位');
+    if (n1 !== n2) return (err.textContent = '两次输入的新密码不一致');
+    const btn = $('#save-pw');
+    btn.disabled = true;
+    try {
+      await api('/api/auth/password', { method: 'POST', body: { old_password: oldPw, new_password: n1 } });
+      toast('密码已更新', 'ok');
+      $('#pw-old').value = $('#pw-new').value = $('#pw-new2').value = '';
+    } catch (e) {
+      err.textContent = e.message;
+    }
+    btn.disabled = false;
+  };
+}
+
+/* =========================================================
+   15. 启动
+   ========================================================= */
+boot();

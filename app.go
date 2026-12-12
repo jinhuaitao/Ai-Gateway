@@ -1,0 +1,314 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type App struct {
+	db       *sql.DB
+	dataDir  string
+	debug    bool
+	setMu    sync.RWMutex
+	settings map[string]string
+	client   atomic.Pointer[http.Client]
+	keyRR    sync.Map // channelID -> *uint64，多 Key 轮询游标
+	limiter  *rateLimiter
+	started  time.Time
+	static   fs.FS
+}
+
+func newHTTPClient(proxy string) *http.Client {
+	tr := &http.Transport{
+		MaxIdleConns:          200,
+		MaxIdleConnsPerHost:   50,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ForceAttemptHTTP2:     true,
+		DialContext: (&net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+	}
+	if proxy != "" {
+		if u, err := url.Parse(proxy); err == nil {
+			tr.Proxy = http.ProxyURL(u)
+		}
+	} else {
+		tr.Proxy = http.ProxyFromEnvironment
+	}
+	// 不设总超时：流式响应需要长时间保持，由单请求 context 控制
+	return &http.Client{Transport: tr}
+}
+
+func (a *App) httpc() *http.Client {
+	if c := a.client.Load(); c != nil {
+		return c
+	}
+	return http.DefaultClient
+}
+
+func (a *App) rebuildClient() {
+	a.client.Store(newHTTPClient(strings.TrimSpace(a.Setting("proxy_url"))))
+}
+
+func NewApp(dataDir string, debug bool) (*App, error) {
+	db, err := openDB(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate(db); err != nil {
+		return nil, err
+	}
+	a := &App{
+		db:       db,
+		dataDir:  dataDir,
+		debug:    debug,
+		settings: map[string]string{},
+		limiter:  newRateLimiter(),
+		started:  time.Now(),
+		static:   staticFS(),
+	}
+	a.loadSettings()
+	a.rebuildClient()
+	return a, nil
+}
+
+func (a *App) Close() {
+	if a.db != nil {
+		a.db.Close()
+	}
+}
+
+// backgroundLoop 定期清理过期会话与历史日志
+func (a *App) backgroundLoop(stop <-chan struct{}) {
+	ticker := time.NewTicker(30 * time.Minute)
+	defer ticker.Stop()
+	a.runMaintenance()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			a.runMaintenance()
+		}
+	}
+}
+
+func (a *App) runMaintenance() {
+	a.CleanupSessions()
+	if days := a.SettingInt("log_retention_days", 30); days > 0 {
+		cutoff := nowMs() - int64(days)*86400000
+		if n, err := a.DeleteLogsBefore(cutoff); err == nil && n > 0 {
+			log.Printf("清理历史日志 %d 条", n)
+		}
+	}
+	a.limiter.gc()
+}
+
+// ---------- 路由 ----------
+
+func (a *App) Routes(mux *http.ServeMux) {
+	// 公开
+	mux.HandleFunc("GET /api/status", a.handleStatus)
+	mux.HandleFunc("POST /api/setup", a.handleSetup)
+	mux.HandleFunc("POST /api/auth/login", a.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
+	mux.HandleFunc("GET /api/auth/me", a.handleMe)
+
+	// 需登录
+	mux.HandleFunc("POST /api/auth/password", a.authed(a.handleChangePassword))
+	mux.HandleFunc("GET /api/admin/stats", a.authed(a.handleStats))
+	mux.HandleFunc("GET /api/admin/channels", a.authed(a.handleListChannels))
+	mux.HandleFunc("POST /api/admin/channels", a.authed(a.handleCreateChannel))
+	mux.HandleFunc("PUT /api/admin/channels/{id}", a.authed(a.handleUpdateChannel))
+	mux.HandleFunc("DELETE /api/admin/channels/{id}", a.authed(a.handleDeleteChannel))
+	mux.HandleFunc("POST /api/admin/channels/{id}/test", a.authed(a.handleTestChannel))
+	mux.HandleFunc("POST /api/admin/channels/{id}/toggle", a.authed(a.handleToggleChannel))
+	mux.HandleFunc("POST /api/admin/channels/test-all", a.authed(a.handleTestAllChannels))
+	mux.HandleFunc("POST /api/admin/channel-models", a.authed(a.handleUpstreamModels))
+	mux.HandleFunc("GET /api/admin/tokens", a.authed(a.handleListTokens))
+	mux.HandleFunc("POST /api/admin/tokens", a.authed(a.handleCreateToken))
+	mux.HandleFunc("PUT /api/admin/tokens/{id}", a.authed(a.handleUpdateToken))
+	mux.HandleFunc("DELETE /api/admin/tokens/{id}", a.authed(a.handleDeleteToken))
+	mux.HandleFunc("POST /api/admin/tokens/{id}/reset", a.authed(a.handleResetToken))
+	mux.HandleFunc("POST /api/admin/tokens/{id}/toggle", a.authed(a.handleToggleToken))
+	mux.HandleFunc("GET /api/admin/logs", a.authed(a.handleLogs))
+	mux.HandleFunc("GET /api/admin/logs/export", a.authed(a.handleExportLogs))
+	mux.HandleFunc("DELETE /api/admin/logs", a.authed(a.handleClearLogs))
+	mux.HandleFunc("GET /api/admin/settings", a.authed(a.handleGetSettings))
+	mux.HandleFunc("PUT /api/admin/settings", a.authed(a.handleSaveSettings))
+
+	// 中转接口
+	mux.HandleFunc("/v1/", a.handleRelay)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"status": "ok", "version": version, "uptime": int(time.Since(a.started).Seconds())})
+	})
+
+	// 静态前端
+	mux.HandleFunc("/", a.handleStatic)
+}
+
+func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	if strings.HasPrefix(p, "api/") || strings.HasPrefix(p, "v1/") {
+		writeJSON(w, 404, map[string]any{"error": "not found"})
+		return
+	}
+	if p == "" {
+		p = "index.html"
+	}
+	data, err := fs.ReadFile(a.static, p)
+	if err != nil {
+		// 单页应用：未知路径回落到 index.html
+		data, err = fs.ReadFile(a.static, "index.html")
+		if err != nil {
+			http.Error(w, "not found", 404)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(data)
+		return
+	}
+	switch {
+	case strings.HasSuffix(p, ".html"):
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+	case strings.HasSuffix(p, ".css"):
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case strings.HasSuffix(p, ".js"):
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	case strings.HasSuffix(p, ".svg"):
+		w.Header().Set("Content-Type", "image/svg+xml")
+	case strings.HasSuffix(p, ".png"):
+		w.Header().Set("Content-Type", "image/png")
+	case strings.HasSuffix(p, ".ico"):
+		w.Header().Set("Content-Type", "image/x-icon")
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Write(data)
+}
+
+// ---------- 通用中间件 ----------
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = 200
+	}
+	n, err := s.ResponseWriter.Write(b)
+	s.bytes += n
+	return n, err
+}
+
+func (s *statusWriter) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func withRecover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("panic %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+				writeJSON(w, 500, map[string]any{"error": "internal server error"})
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func withAccessLog(next http.Handler, debug bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !debug && !strings.HasPrefix(r.URL.Path, "/v1/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w}
+		start := time.Now()
+		next.ServeHTTP(sw, r)
+		if sw.status == 0 {
+			sw.status = 200
+		}
+		log.Printf("%s %s %d %s %dB", r.Method, r.URL.Path, sw.status, time.Since(start).Round(time.Millisecond), sw.bytes)
+	})
+}
+
+// ---------- 响应工具 ----------
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+}
+
+func apiErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+// openaiErr 输出符合 OpenAI 规范的错误体，方便客户端 SDK 识别
+func openaiErr(w http.ResponseWriter, status int, typ, msg string) {
+	writeJSON(w, status, map[string]any{
+		"error": map[string]any{
+			"message": msg,
+			"type":    typ,
+			"code":    status,
+		},
+	})
+}
+
+func readJSON(r *http.Request, v any) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	if err != nil {
+		return err
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return json.Unmarshal(body, v)
+}
+
+func clientIP(r *http.Request) string {
+	if v := r.Header.Get("CF-Connecting-IP"); v != "" {
+		return v
+	}
+	if v := r.Header.Get("X-Real-IP"); v != "" {
+		return v
+	}
+	if v := r.Header.Get("X-Forwarded-For"); v != "" {
+		return strings.TrimSpace(strings.Split(v, ",")[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
