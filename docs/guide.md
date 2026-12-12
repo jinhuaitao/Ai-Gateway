@@ -14,24 +14,61 @@ README 只讲「怎么快速跑起来」，这份文档讲细节。
 
 ## 安装与启动
 
+### 一键脚本（Linux）
+
+```bash
+curl -o ai-gateway.sh https://raw.githubusercontent.com/jinhuaitao/Ai-Gateway/master/ai-gateway.sh && chmod +x ai-gateway.sh && ./ai-gateway.sh
+```
+
+脚本做的事情：
+
+1. 检查依赖（wget/curl、tar），缺了就用 apt / apk / dnf / yum 补上；
+2. 用 `uname -m` 判断架构，映射到 `linux_amd64` / `linux_arm64`（32 位 ARM 会提示自行编译）；
+3. 读取 `releases/latest` 拿到最新 tag（直连失败会走加速节点，再失败用内置版本号）；
+4. 下载二进制并用 `checksums.txt` 做 SHA256 校验，裸二进制不存在时回退到 `.tar.gz`；
+5. 写入 systemd unit 或 Alpine 的 OpenRC 脚本，`enable` + `restart`，并轮询 `/healthz` 确认真的起来了；
+6. 探测公网 IP，打印控制台地址与接口地址。
+
+常用子命令：
+
+```bash
+./ai-gateway.sh            # 交互菜单（安装 / 卸载 / 状态）
+./ai-gateway.sh install    # 直接安装或升级
+./ai-gateway.sh status     # 运行状态 + 最近 20 行日志
+./ai-gateway.sh uninstall  # 停止服务并删除二进制，数据目录需二次确认
+```
+
+端口用环境变量覆盖，其余路径写在脚本头部的变量里：
+
+```bash
+GATEWAY_PORT=9090 ./ai-gateway.sh install
+```
+
+| 项目 | 默认值 |
+| --- | --- |
+| 二进制 | `/usr/local/bin/ai-gateway` |
+| 数据目录 | `/opt/ai-gateway/data`（`gateway.db` 在此，记得备份） |
+| 服务名 | `ai-gateway` |
+| 监听端口 | `8080` |
+| 日志 | systemd 用 `journalctl -u ai-gateway`；Alpine 用 `/var/log/ai-gateway.log` |
+
 ### 预编译包
 
-到 Releases 页面下载对应平台的压缩包，解压即用：
+到 Releases 页面下载对应平台的**可执行二进制**，不需要解压：
 
 | 平台 | 文件 |
 | --- | --- |
-| Linux x86_64 | `ai-gateway_<版本>_linux_amd64.tar.gz` |
-| Linux ARM64（ARM 服务器、树莓派 4/5） | `ai-gateway_<版本>_linux_arm64.tar.gz` |
-| Linux ARMv6/v7（树莓派 Zero 等 32 位） | `ai-gateway_<版本>_linux_armv6.tar.gz` |
-| macOS（Intel / Apple Silicon） | `..._darwin_amd64` / `..._darwin_arm64` |
-| Windows x86_64 | `..._windows_amd64.tar.gz` |
+| Linux x86_64 | `ai-gateway_<版本>_linux_amd64` |
+| Linux ARM64（ARM 服务器、树莓派 4/5） | `ai-gateway_<版本>_linux_arm64` |
 
 ```bash
-tar -xzf ai-gateway_1.0.0_linux_amd64.tar.gz
-cd ai-gateway_1.0.0_linux_amd64
-chmod +x ai-gateway
+chmod +x ai-gateway_1.0.0_linux_amd64
+mv ai-gateway_1.0.0_linux_amd64 ai-gateway
 ./ai-gateway                 # 默认 :8080，数据在 ./data
 ```
+
+> GitHub 的 Release 附件不保留可执行权限，所以下载后需要 `chmod +x`。
+> 也可以用 `curl -L -o ai-gateway <附件地址>` 直接下载到服务器。
 
 所有产物都是**静态链接**（`CGO_ENABLED=0`，SQLite 驱动为纯 Go 实现），不依赖 glibc，
 Alpine、Debian、Ubuntu、CentOS 乃至 scratch 镜像里都能直接跑。
@@ -42,7 +79,7 @@ Alpine、Debian、Ubuntu、CentOS 乃至 scratch 镜像里都能直接跑。
 
 ```bash
 go build -o gw . && ./gw          # 只编当前平台
-./scripts/build-release.sh 1.0.0  # 一次生成 6 个平台的发布包到 dist/
+./scripts/build-release.sh 1.0.0  # 生成 linux amd64/arm64 两个二进制到 dist/
 ```
 
 版本号通过 `-ldflags -X main.version=` 注入。
@@ -50,7 +87,7 @@ go build -o gw . && ./gw          # 只编当前平台
 ### 发布新版本（在 GitHub 上编译）
 
 仓库自带 `.github/workflows/release.yml`：推一个 `v*` 标签，GitHub Actions 会自动编译
-Linux（amd64 / arm64 / armv6）、macOS、Windows 共 6 个平台的静态二进制并创建 Release：
+Linux amd64 / arm64 两个平台的静态二进制，直接作为 Release 附件（不是压缩包）：
 
 ```bash
 git tag v1.0.0
