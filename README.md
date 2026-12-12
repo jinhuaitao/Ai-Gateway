@@ -27,21 +27,41 @@
 
 ## 快速开始
 
-**1 · 跑起来**
+**1 · 一键安装（Linux，推荐）**
 
 ```bash
-# 下载 Releases 里对应平台的包（这里是 Linux x86_64）
-tar -xzf ai-gateway_*_linux_amd64.tar.gz
-cd ai-gateway_*_linux_amd64 && ./ai-gateway
+curl -o ai-gateway.sh https://raw.githubusercontent.com/jinhuaitao/Ai-Gateway/master/ai-gateway.sh && chmod +x ai-gateway.sh && ./ai-gateway.sh
+```
+
+脚本会自动识别 CPU 架构、拉取最新 Release、校验 SHA256、注册 systemd / OpenRC 服务，
+最后打印控制台地址。装完再执行一次即是升级（数据目录保留）。
+
+```bash
+./ai-gateway.sh install              # 跳过菜单，直接安装
+./ai-gateway.sh status               # 查看运行状态与最近日志
+./ai-gateway.sh uninstall            # 卸载（会二次确认是否删数据）
+GATEWAY_PORT=9090 ./ai-gateway.sh    # 换端口，默认 8080
+```
+
+> 需要 root 权限，支持 Debian / Ubuntu / CentOS / Alpine（amd64、arm64）。
+> 安装位置：二进制 `/usr/local/bin/ai-gateway`，数据 `/opt/ai-gateway/data`。
+
+**2 · 手动跑起来（任意平台）**
+
+```bash
+# 从 Releases 下载对应平台的二进制（这里是 Linux x86_64）
+chmod +x ai-gateway_1.0.0_linux_amd64
+mv ai-gateway_1.0.0_linux_amd64 ai-gateway
+./ai-gateway
 ```
 
 > 没有预编译包？`go build -o gw . && ./gw` 即可，需要 Go 1.26+。
 
-**2 · 初始化** — 打开 <http://127.0.0.1:8080>，设置管理员账号和密码。
+**3 · 初始化** — 打开 <http://127.0.0.1:8080>，设置管理员账号和密码。
 
-**3 · 接上模型** — 控制台里「渠道」加一个上游，「令牌」生成一个 `sk-` 密钥。
+**4 · 接上模型** — 控制台里「渠道」加一个上游，「令牌」生成一个 `sk-` 密钥。
 
-**4 · 改一行代码**
+**5 · 改一行代码**
 
 ```python
 from openai import OpenAI
