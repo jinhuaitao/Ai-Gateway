@@ -103,7 +103,7 @@ docker run -d --name ai-gateway -p 8080:8080 -v $PWD/data:/data ai-gateway
 |---|---|
 | 📘 [使用指南](docs/guide.md) | 安装、命令行参数、渠道详解、Nginx / systemd 部署、常见问题 |
 | 🧪 [本地联调](docs/guide.md#本地联调与自测) | 模拟上游 + 17 项回归测试，不消耗真实额度 |
-| 🚀 [发布新版本](docs/guide.md#发布新版本在-github-上编译) | 推一个 tag，GitHub Actions 自动编译 6 个平台 |
+| 🚀 [发布新版本](docs/guide.md#发布新版本在-github-上编译) | 推一个 tag，GitHub Actions 自动编译 2 个平台 |
 
 ---
 
