@@ -1,5 +1,6 @@
 name: release
 
+# 触发条件：推送 v 开头的 tag（例如 v1.0.0）
 on:
   push:
     tags:
@@ -10,14 +11,14 @@ permissions:
 
 jobs:
   build:
-    name: build ${{ matrix.goos }}/${{ matrix.goarch }}${{ matrix.goarm }}
+    name: build ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { goos: linux,   goarch: amd64 }
-          - { goos: linux,   goarch: arm64 }
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
 
     steps:
       - uses: actions/checkout@v4
@@ -30,26 +31,20 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
           CGO_ENABLED: '0'
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          SUFFIX=""
-          if [ -n "${GOARM:-}" ]; then SUFFIX="v${GOARM}"; fi
-          NAME="ai-gateway_${VERSION}_${GOOS}_${GOARCH}${SUFFIX}"
-          mkdir -p "build/${NAME}"
-          OUT="build/${NAME}/ai-gateway"
-          if [ "${GOOS}" = "windows" ]; then OUT="${OUT}.exe"; fi
-          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "${OUT}" .
-          cp README.md LICENSE "build/${NAME}/"
-          cd build
-          tar -czf "${NAME}.tar.gz" "${NAME}"
+          NAME="ai-gateway_${VERSION}_${GOOS}_${GOARCH}"
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${NAME}" .
+          chmod +x "dist/${NAME}"
+          file "dist/${NAME}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}
-          path: build/*.tar.gz
+          name: ${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
           if-no-files-found: error
 
   release:
@@ -65,7 +60,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum ./*.tar.gz > checksums.txt
+          sha256sum ./* > checksums.txt
           cat checksums.txt
 
       - uses: softprops/action-gh-release@v2
