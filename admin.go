@@ -488,6 +488,35 @@ func (a *App) fetchUpstreamModels(c *Channel) ([]string, error) {
 	return out, nil
 }
 
+// handleProbeChannel 供前端在未保存渠道时测试连通性
+func (a *App) handleProbeChannel(w http.ResponseWriter, r *http.Request) {
+	var req channelReq
+	if err := readJSON(r, &req); err != nil {
+		apiErr(w, 400, "请求格式错误")
+		return
+	}
+	if strings.TrimSpace(req.BaseURL) == "" {
+		apiErr(w, 400, "请先填写接口地址")
+		return
+	}
+	ch := &Channel{
+		Type:         defaultStr(req.Type, "openai"),
+		BaseURL:      strings.TrimSpace(req.BaseURL),
+		APIKey:       strings.Join(splitKeys(req.APIKey), "\n"),
+		APIVersion:   strings.TrimSpace(req.APIVersion),
+		Models:       normalizeModels(req.Models),
+		ExtraHeaders: rawOrEmptyString(req.ExtraHeaders),
+	}
+	start := time.Now()
+	msg, count, err := a.probeChannel(ch)
+	latency := int(time.Since(start).Milliseconds())
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "latency_ms": latency, "message": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "latency_ms": latency, "message": msg, "model_count": count})
+}
+
 // handleUpstreamModels 供前端在未保存渠道时也能拉取上游模型
 func (a *App) handleUpstreamModels(w http.ResponseWriter, r *http.Request) {
 	var req channelReq
@@ -739,6 +768,21 @@ func (a *App) handleResetToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
+func (a *App) handleRegenerateToken(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	t, err := a.GetToken(id)
+	if err != nil || t == nil {
+		apiErr(w, 404, "令牌不存在")
+		return
+	}
+	key, err := a.RegenerateTokenKey(id)
+	if err != nil {
+		apiErr(w, 500, "重置密钥失败")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "key": key})
+}
+
 // ---------- 日志 ----------
 
 func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
@@ -747,6 +791,8 @@ func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
 	size, _ := strconv.Atoi(q.Get("size"))
 	tokenID, _ := strconv.ParseInt(q.Get("token_id"), 10, 64)
 	channelID, _ := strconv.ParseInt(q.Get("channel_id"), 10, 64)
+	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
 
 	items, total, err := a.QueryLogs(LogQuery{
 		Page:      page,
@@ -756,12 +802,20 @@ func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
 		Status:    q.Get("status"),
 		Model:     q.Get("model"),
 		Search:    strings.TrimSpace(q.Get("q")),
+		From:      from,
+		To:        to,
 	})
 	if err != nil {
 		apiErr(w, 500, "查询日志失败")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": maxInt(page, 1), "size": maxInt(size, 20)})
+	writeJSON(w, 200, map[string]any{
+		"items":  items,
+		"total":  total,
+		"page":   maxInt(page, 1),
+		"size":   maxInt(size, 20),
+		"models": a.DistinctLogModels(50),
+	})
 }
 
 func (a *App) handleClearLogs(w http.ResponseWriter, r *http.Request) {
@@ -790,6 +844,8 @@ var editableSettings = map[string]bool{
 	"header_timeout":     true,
 	"log_retention_days": true,
 	"allow_admin_relay":  true,
+	"default_max_tokens": true,
+	"azure_api_version":  true,
 	"session_ttl_hours":  true,
 	"proxy_url":          true,
 }
@@ -835,6 +891,17 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 				apiErr(w, 400, "日志保留天数需为 0-3650")
 				return
 			}
+		case "default_max_tokens":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 128000 {
+				apiErr(w, 400, "默认最大 Token 需为 1-128000")
+				return
+			}
+		case "azure_api_version":
+			if v == "" {
+				v = "2024-02-01"
+			}
+			v = truncate(v, 40)
 		case "session_ttl_hours":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 8760 {

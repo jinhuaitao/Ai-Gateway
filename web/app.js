@@ -44,6 +44,9 @@ const P = {
   cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
   box: '<path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5"/><path d="M12 22V12"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.5 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.5A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.5Z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  clone: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>',
+  sparkles: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/>',
 };
 
 function icon(name, cls = '') {
@@ -65,10 +68,14 @@ const S = {
   tokens: [],
   stats: null,
   logItems: [],
-  logs: { page: 1, size: 20, status: '', q: '', token_id: '', channel_id: '', range: '7d' },
+  dashRange: '24h',
+  dashMetric: 'requests',
+  codeTab: 'curl',
+  logs: { page: 1, size: 20, status: '', q: '', token_id: '', channel_id: '', model: '', range: '7d' },
+  logModels: [],
   settings: {},
   autoTimer: null,
-  play: { tokenId: '', model: '', messages: [], system: '', temperature: 0.7, maxTokens: 1024, busy: false, models: [] },
+  play: { tokenId: '', model: '', messages: [], system: '', temperature: 0.7, maxTokens: 1024, stream: true, busy: false, abortCtrl: null, models: [] },
 };
 
 const CH_TYPES = {
@@ -144,6 +151,78 @@ function mdLite(s) {
   out = out.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (m, code) => `<pre>${code.replace(/\n$/, '')}</pre>`);
   out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   return out;
+}
+
+function mdRender(s) {
+  const blocks = [];
+  let text = String(s || '').replace(/\r\n/g, '\n');
+  text = text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = blocks.length;
+    const clean = code.replace(/\n$/, '');
+    blocks.push(`<div class="code-block"><div class="code-block-head"><span>${esc(lang || 'text')}</span><button type="button" class="code-block-copy" data-copycode="${idx}">复制</button></div><pre>${esc(clean)}</pre></div>`);
+    return `\n@@CODEBLOCK_${idx}@@\n`;
+  });
+
+  const inline = str => {
+    let out = esc(str);
+    out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    out = out.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    return out;
+  };
+
+  const lines = text.split('\n');
+  const html = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const mBlock = line.trim().match(/^@@CODEBLOCK_(\d+)@@$/);
+    if (mBlock) {
+      html.push(blocks[Number(mBlock[1])]);
+      i++;
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    if (/^#{1,3}\s+/.test(line)) {
+      const lvl = line.match(/^(#{1,3})/)[1].length;
+      html.push(`<h${lvl}>${inline(line.replace(/^#{1,3}\s+/, ''))}</h${lvl}>`);
+      i++; continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const q = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        q.push(inline(lines[i].replace(/^>\s?/, '')));
+        i++;
+      }
+      html.push(`<blockquote>${q.join('<br>')}</blockquote>`);
+      continue;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${inline(lines[i].replace(/^[-*]\s+/, ''))}</li>`);
+        i++;
+      }
+      html.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${inline(lines[i].replace(/^\d+\.\s+/, ''))}</li>`);
+        i++;
+      }
+      html.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^#{1,3}\s+/.test(lines[i]) && !/^>\s?/.test(lines[i]) && !/^[-*]\s+/.test(lines[i]) && !/^\d+\.\s+/.test(lines[i]) && !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim())) {
+      para.push(inline(lines[i]));
+      i++;
+    }
+    html.push(`<p>${para.join('<br>')}</p>`);
+  }
+  return `<div class="md-body">${html.join('')}</div>`;
 }
 
 /* =========================================================
@@ -256,6 +335,38 @@ function confirmDialog(title, text, okText, onOk) {
     body: `<p style="color:var(--ink-2);font-size:13.2px;line-height:1.75">${text}</p>`,
     footer: `<button class="btn" data-cancel>取消</button><button class="btn btn-danger" data-ok>${esc(okText)}</button>`,
     onMount(el, close) {
+      $('#ch-probe', el).onclick = async () => {
+        const g = n => el.querySelector(`[name=${n}]`);
+        const btn = $('#ch-probe', el);
+        const resBox = $('#ch-probe-res', el);
+        const baseURL = g('base_url').value.trim();
+        if (!baseURL) return toast('请先填写接口地址', 'err');
+        const old = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `${icon('refresh')}测试中...`;
+        resBox.innerHTML = '';
+        try {
+          const r = await api('/api/admin/channels/probe', {
+            method: 'POST',
+            body: {
+              type: g('type').value,
+              base_url: baseURL,
+              api_key: g('api_key').value.trim(),
+              api_version: g('api_version').value.trim(),
+              models: g('models').value.trim(),
+              extra_headers: g('extra_headers').value.trim(),
+            },
+          });
+          resBox.innerHTML = r.ok
+            ? `<div class="probe-res ok">${icon('check')}<span>连接正常 · ${r.latency_ms}ms · ${esc(r.message)}</span></div>`
+            : `<div class="probe-res err">${icon('alert')}<span>连接失败 (${r.latency_ms}ms)：${esc(r.message)}</span></div>`;
+        } catch (e) {
+          resBox.innerHTML = `<div class="probe-res err">${icon('alert')}<span>${esc(e.message)}</span></div>`;
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = old;
+        }
+      };
       $('[data-cancel]', el).onclick = close;
       $('[data-ok]', el).onclick = async () => {
         const btn = $('[data-ok]', el);
@@ -473,8 +584,9 @@ let chartSeq = 0;
 
 function mountAreaChart(el, data, opts = {}) {
   if (!el) return;
-  const W = 780, H = opts.height || 216, padL = 38, padR = 16, padT = 16, padB = 28;
-  const vals = data.map(d => Number(d.requests) || 0);
+  const metric = opts.metric === 'tokens' ? 'tokens' : 'requests';
+  const W = 780, H = opts.height || 216, padL = 44, padR = 16, padT = 16, padB = 28;
+  const vals = data.map(d => Number(d[metric]) || 0);
   const max = niceMax(Math.max(...vals, 0));
   const n = data.length || 1;
   const innerW = W - padL - padR, innerH = H - padT - padB;
@@ -484,17 +596,22 @@ function mountAreaChart(el, data, opts = {}) {
   const line = smoothPath(pts);
   const area = `${line} L${X(n - 1).toFixed(1)},${(padT + innerH).toFixed(1)} L${X(0).toFixed(1)},${(padT + innerH).toFixed(1)} Z`;
   const gid = 'ag' + (++chartSeq);
+  const strokeCol = metric === 'tokens' ? 'var(--brand-2)' : 'var(--brand)';
 
-  let grid = '', xl = '';
+  let grid = '', xl = '', errDots = '';
   for (let i = 0; i <= 4; i++) {
     const gy = padT + innerH * i / 4;
     grid += `<line class="chart-grid-line" x1="${padL}" x2="${W - padR}" y1="${gy.toFixed(1)}" y2="${gy.toFixed(1)}"/>`;
     grid += `<text class="chart-axis" x="${padL - 9}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(max * (1 - i / 4)))}</text>`;
   }
-  const step = Math.max(1, Math.ceil(n / 6));
+  const step = Math.max(1, Math.ceil(n / 7));
   data.forEach((pt, i) => {
+    const lbl = pt.label || (pt.date ? pt.date.slice(5) : '');
     if (i % step === 0 || i === n - 1) {
-      xl += `<text class="chart-axis" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(pt.label || '')}</text>`;
+      xl += `<text class="chart-axis" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(lbl)}</text>`;
+    }
+    if (pt.errors > 0) {
+      errDots += `<circle cx="${X(i).toFixed(1)}" cy="${(padT + innerH - 3).toFixed(1)}" r="2.6" fill="var(--err)" opacity=".85"/>`;
     }
   });
 
@@ -502,16 +619,17 @@ function mountAreaChart(el, data, opts = {}) {
     <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
       <defs>
         <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="var(--brand)" stop-opacity=".28"/>
-          <stop offset="100%" stop-color="var(--brand)" stop-opacity="0"/>
+          <stop offset="0%" stop-color="${strokeCol}" stop-opacity=".28"/>
+          <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0"/>
         </linearGradient>
       </defs>
       ${grid}
       <path d="${area}" fill="url(#${gid})"/>
-      <path d="${line}" fill="none" stroke="var(--brand)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      <path d="${line}" fill="none" stroke="${strokeCol}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      ${errDots}
       ${xl}
       <line data-cursor x1="0" x2="0" y1="${padT}" y2="${padT + innerH}" stroke="var(--line-strong)" stroke-dasharray="3 3" opacity="0"/>
-      <circle data-dot r="4" fill="var(--brand)" stroke="var(--surface)" stroke-width="2" opacity="0"/>
+      <circle data-dot r="4" fill="${strokeCol}" stroke="var(--surface)" stroke-width="2" opacity="0"/>
     </svg>
     <div class="chart-tip"></div>`;
 
@@ -526,15 +644,16 @@ function mountAreaChart(el, data, opts = {}) {
     let idx = 0, best = Infinity;
     pts.forEach((p, i) => { const d = Math.abs(p[0] - vx); if (d < best) { best = d; idx = i; } });
     const p = pts[idx], item = data[idx];
+    const lbl = item.label || item.date || '';
     cursor.setAttribute('x1', p[0]); cursor.setAttribute('x2', p[0]); cursor.setAttribute('opacity', '1');
     dot.setAttribute('cx', p[0]); dot.setAttribute('cy', p[1]); dot.setAttribute('opacity', '1');
-    tip.innerHTML = `<b>${esc(item.label || '')}</b>
+    tip.innerHTML = `<b>${esc(lbl)}</b>
       <div class="row"><span>请求</span><span>${fmtNum(item.requests)}</span></div>
       <div class="row"><span>Token</span><span>${fmtNum(item.tokens)}</span></div>
       ${item.errors ? `<div class="row"><span>失败</span><span style="color:var(--err)">${item.errors}</span></div>` : ''}`;
     const px = p[0] / W * r.width;
     const py = p[1] / H * r.height;
-    tip.style.left = (svg.offsetLeft + px) + 'px';
+    tip.style.left = Math.min(Math.max(62, svg.offsetLeft + px), r.width - 62) + 'px';
     tip.style.top = (svg.offsetTop + py - 12) + 'px';
     tip.style.opacity = '1';
   });
@@ -792,6 +911,59 @@ function skeletonView() {
 /* =========================================================
    9. 仪表盘
    ========================================================= */
+function quickSnippet(tab, origin) {
+  if (tab === 'python') {
+    return `from openai import OpenAI
+
+client = OpenAI(
+    api_key="sk-你的令牌",
+    base_url="${origin}/v1",
+)
+resp = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "你好"}],
+)
+print(resp.choices[0].message.content)`;
+  }
+  if (tab === 'node') {
+    return `import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: "sk-你的令牌",
+  baseURL: "${origin}/v1",
+});
+const res = await client.chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: "你好" }],
+});
+console.log(res.choices[0].message.content);`;
+  }
+  if (tab === 'claude') {
+    return `# 环境变量配置（OpenAI 兼容客户端 / Cherry Studio / Cursor 等）
+export OPENAI_BASE_URL="${origin}/v1"
+export OPENAI_API_KEY="sk-你的令牌"`;
+  }
+  return `curl ${origin}/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-你的令牌" \
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'`;
+}
+
+function renderBarsCard(title, iconName, items, emptyText) {
+  const max = Math.max(1, ...(items || []).map(x => Number(x.requests) || 0));
+  return `<div class="card">
+    <div class="card-head"><h3>${icon(iconName)}${title}</h3><span class="aside">近 7 天</span></div>
+    ${items && items.length ? `<div class="bars">
+      ${items.slice(0, 6).map((it, i) => `
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-rank">${i + 1}</span><span class="name" title="${esc(it.name)}">${esc(it.name)}</span></div>
+          <span class="val">${fmtNum(it.requests)} 次 · ${fmtNum(it.tokens)} tok</span>
+          <div class="bar-track"><i style="width:${Math.max(4, (it.requests / max) * 100).toFixed(1)}%"></i></div>
+        </div>`).join('')}
+    </div>` : `<div class="empty-sm">${emptyText}</div>`}
+  </div>`;
+}
+
 async function renderDashboard(silent = false) {
   const st = await api('/api/admin/stats');
   S.stats = st;
@@ -830,15 +1002,18 @@ async function renderDashboard(silent = false) {
   }
 
   const hourly = st.hourly || [];
+  const daily = st.daily || [];
+  const series = S.dashRange === '7d' ? daily : hourly;
   const sparkReq = hourly.slice(-12).map(h => h.requests);
   const sparkTok = hourly.slice(-12).map(h => h.tokens);
+  const snippet = quickSnippet(S.codeTab, location.origin);
 
   $('#view').innerHTML = `
     ${tips.join('')}
     <div class="kpi-grid">
       <div class="kpi">
         <div class="kpi-top">
-          <div class="kpi-label">${icon('activity')}今日请求</div>
+          <div class="kpi-label"><span class="kpi-icon">${icon('activity')}</span>今日请求</div>
           ${sparkline(sparkReq)}
         </div>
         <div class="kpi-value">${fmtNum(t.requests)}<small>次</small></div>
@@ -849,7 +1024,7 @@ async function renderDashboard(silent = false) {
       </div>
       <div class="kpi">
         <div class="kpi-top">
-          <div class="kpi-label">${icon('cpu')}今日 Token</div>
+          <div class="kpi-label"><span class="kpi-icon cyan">${icon('cpu')}</span>今日 Token</div>
           ${sparkline(sparkTok, 'var(--brand-2)')}
         </div>
         <div class="kpi-value">${fmtNum(t.tokens)}</div>
@@ -860,7 +1035,7 @@ async function renderDashboard(silent = false) {
       </div>
       <div class="kpi">
         <div class="kpi-top">
-          <div class="kpi-label">${icon('shield')}成功率</div>
+          <div class="kpi-label"><span class="kpi-icon ok">${icon('shield')}</span>成功率</div>
         </div>
         <div class="kpi-value">${rate === null ? '—' : rate.toFixed(1)}${rate === null ? '' : '<small>%</small>'}</div>
         <div class="kpi-foot">
@@ -870,7 +1045,7 @@ async function renderDashboard(silent = false) {
       </div>
       <div class="kpi">
         <div class="kpi-top">
-          <div class="kpi-label">${icon('clock')}平均延迟</div>
+          <div class="kpi-label"><span class="kpi-icon warn">${icon('clock')}</span>平均延迟</div>
         </div>
         <div class="kpi-value">${t.avg_latency || 0}<small>ms</small></div>
         <div class="kpi-foot">
@@ -883,10 +1058,16 @@ async function renderDashboard(silent = false) {
     <div class="grid grid-main">
       <div class="card">
         <div class="card-head">
-          <h3>${icon('activity')}近 24 小时流量</h3>
+          <h3>${icon('activity')}${S.dashRange === '7d' ? '近 7 天流量趋势' : '近 24 小时流量'}</h3>
           <div class="aside">
-            <span class="badge accent">${fmtNum(hourly.reduce((a, b) => a + b.requests, 0))} 次</span>
-            <span class="badge">${fmtNum(hourly.reduce((a, b) => a + b.tokens, 0))} tokens</span>
+            <div class="segmented" id="dash-range">
+              <button data-drange="24h" class="${S.dashRange === '24h' ? 'on' : ''}">24小时</button>
+              <button data-drange="7d" class="${S.dashRange === '7d' ? 'on' : ''}">7天</button>
+            </div>
+            <div class="segmented" id="dash-metric">
+              <button data-dmetric="requests" class="${S.dashMetric === 'requests' ? 'on' : ''}">请求</button>
+              <button data-dmetric="tokens" class="${S.dashMetric === 'tokens' ? 'on' : ''}">Token</button>
+            </div>
           </div>
         </div>
         <div class="chart-wrap" id="chart-24h"></div>
@@ -945,6 +1126,11 @@ async function renderDashboard(silent = false) {
       </div>
     </div>
 
+    <div class="grid grid-even mt">
+      ${renderBarsCard('渠道用量排行', 'layers', st.channels, '近 7 天暂无渠道调用')}
+      ${renderBarsCard('令牌用量排行', 'key', st.tokens, '近 7 天暂无令牌调用')}
+    </div>
+
     <div class="card mt">
       <div class="card-head">
         <h3>${icon('code')}快速接入</h3>
@@ -956,19 +1142,33 @@ async function renderDashboard(silent = false) {
           <button class="btn btn-sm" data-copy="${esc(location.origin)}/v1">${icon('copy')}复制地址</button>
           <button class="btn btn-sm" data-goto="playground">${icon('terminal')}打开调试台</button>
         </div>
-        <div class="code"><button class="code-copy" data-copy="${esc(`curl ${location.origin}/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer sk-你的令牌" \\
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'`)}">复制</button><span class="c"># 用你的令牌替换 sk-xxx</span>
-curl ${esc(location.origin)}/v1/chat/completions \
-  -H <span class="s">"Content-Type: application/json"</span> \
-  -H <span class="s">"Authorization: Bearer sk-xxx"</span> \
-  -d <span class="s">'{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'</span></div>
+        <div class="code-tabs" id="code-tabs">
+          ${[['curl', 'cURL'], ['python', 'Python SDK'], ['node', 'Node.js'], ['claude', '环境变量']].map(([k, v]) =>
+            `<button type="button" class="code-tab ${S.codeTab === k ? 'on' : ''}" data-ctab="${k}">${v}</button>`
+          ).join('')}
+        </div>
+        <div class="code" id="quick-code"><button class="code-copy" id="quick-copy" data-copy="${esc(snippet)}">复制</button>${esc(snippet)}</div>
       </div>
     </div>`;
 
-  mountAreaChart($('#chart-24h'), hourly, { height: 216 });
+  mountAreaChart($('#chart-24h'), series, { height: 216, metric: S.dashMetric });
   bindCommon();
+  $$('[data-drange]').forEach(b => b.onclick = () => {
+    S.dashRange = b.dataset.drange;
+    renderDashboard(true);
+  });
+  $$('[data-dmetric]').forEach(b => b.onclick = () => {
+    S.dashMetric = b.dataset.dmetric;
+    renderDashboard(true);
+  });
+  $$('[data-ctab]').forEach(b => b.onclick = () => {
+    S.codeTab = b.dataset.ctab;
+    $$('[data-ctab]').forEach(x => x.classList.toggle('on', x.dataset.ctab === S.codeTab));
+    const code = quickSnippet(S.codeTab, location.origin);
+    const box = $('#quick-code');
+    box.innerHTML = `<button class="code-copy" id="quick-copy" data-copy="${esc(code)}">复制</button>${esc(code)}`;
+    $('#quick-copy').onclick = e => { e.preventDefault(); copy(code); };
+  });
   $$('[data-log]').forEach(el => {
     el.onclick = () => {
       const item = (S.stats.recent_errors || []).find(x => String(x.id) === el.dataset.log);
@@ -1040,7 +1240,17 @@ async function renderChannels() {
     return;
   }
 
+  const chOk = S.channels.filter(c => c.enabled && !c.last_error).length;
+  const chErr = S.channels.filter(c => c.enabled && c.last_error).length;
+  const chOff = S.channels.filter(c => !c.enabled).length;
+
   $('#view').innerHTML = `
+    <div class="stat-strip">
+      <div class="stat-mini"><span>总渠道</span><b>${S.channels.length}</b></div>
+      <div class="stat-mini ok"><span>正常在线</span><b>${chOk}</b></div>
+      <div class="stat-mini err"><span>异常告警</span><b>${chErr}</b></div>
+      <div class="stat-mini"><span>已停用</span><b>${chOff}</b></div>
+    </div>
     <div class="card">
       <div class="toolbar">
         <div class="search-wrap">${icon('search')}<input id="ch-q" placeholder="搜索名称、地址或模型"></div>
@@ -1097,7 +1307,7 @@ function channelsRows(list, healthMap) {
       <td><button class="switch" data-toggle="${ch.id}" aria-checked="${ch.enabled}" title="${ch.enabled ? '点击停用' : '点击启用'}"></button></td>
       <td>
         <div class="cell-title">${esc(ch.name)}</div>
-        <div class="cell-sub">${esc(CH_TYPES[ch.type] || ch.type)} · ${ago(ch.last_used_at)}${keyCount(ch) > 1 ? ` · ${keyCount(ch)} 个 Key` : ''}</div>
+        <div class="cell-sub" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="type-tag ${esc(ch.type)}">${esc(CH_TYPES[ch.type] || ch.type)}</span><span>${ago(ch.last_used_at)}${keyCount(ch) > 1 ? ` · ${keyCount(ch)} 个 Key` : ''}</span></div>
       </td>
       <td class="mono" style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(ch.base_url)}">${esc(ch.base_url)}</td>
       <td>${modelChips(ch)}</td>
@@ -1107,6 +1317,7 @@ function channelsRows(list, healthMap) {
       <td>
         <div class="actions">
           <button class="btn btn-ghost btn-sm" data-test="${ch.id}" title="检测连通性">${icon('zap')}</button>
+          <button class="btn btn-ghost btn-sm" data-clone="${ch.id}" title="克隆渠道">${icon('clone')}</button>
           <button class="btn btn-ghost btn-sm" data-edit="${ch.id}" title="编辑">${icon('edit')}</button>
           <button class="btn btn-ghost btn-sm" data-del="${ch.id}" title="删除">${icon('trash')}</button>
         </div>
@@ -1134,6 +1345,11 @@ function bindChannelRows() {
   });
   $$('[data-edit]').forEach(b => b.onclick = () => {
     channelModal(S.channels.find(x => String(x.id) === b.dataset.edit));
+  });
+  $$('[data-clone]').forEach(b => b.onclick = () => {
+    const srcCh = S.channels.find(x => String(x.id) === b.dataset.clone);
+    if (!srcCh) return;
+    channelModal({ ...srcCh, id: 0, name: srcCh.name + ' - 副本' }, true);
   });
   $$('[data-del]').forEach(b => b.onclick = () => {
     const ch = S.channels.find(x => String(x.id) === b.dataset.del);
@@ -1175,8 +1391,8 @@ async function testAllChannels() {
   }
 }
 
-function channelModal(ch) {
-  const isNew = !ch;
+function channelModal(ch, forceNew = false) {
+  const isNew = !ch || forceNew;
   ch = ch || { name: '', type: 'openai', base_url: '', api_key: '', api_version: '', models: '', model_mapping: '', extra_headers: '', weight: 1, priority: 0, timeout: 0, enabled: true };
 
   const body = `
@@ -1236,6 +1452,7 @@ function channelModal(ch) {
       <button type="button" class="switch" id="ch-enabled" aria-checked="${ch.enabled}"></button>
       启用该渠道
     </label>
+    <div id="ch-probe-res"></div>
     <div class="form-error" data-err style="margin-top:12px"></div>
     <div class="callout">${icon('info')}<div>模型名与请求头等不常用的配置都在「高级设置」里；Anthropic 渠道会自动把 <code>/v1/chat/completions</code> 转成 Messages 协议。</div></div>`;
 
@@ -1243,7 +1460,7 @@ function channelModal(ch) {
     title: isNew ? '添加渠道' : '编辑渠道',
     body,
     wide: true,
-    footer: `<button class="btn" data-cancel>取消</button><button class="btn btn-primary" data-save>${isNew ? '创建' : '保存'}</button>`,
+    footer: `<button class="btn" type="button" id="ch-probe" style="margin-right:auto">${icon('zap')}测试连接</button><button class="btn" data-cancel>取消</button><button class="btn btn-primary" data-save>${isNew ? '创建' : '保存'}</button>`,
     onMount(el, close) {
       let enabled = ch.enabled;
       const sw = $('#ch-enabled', el);
@@ -1499,7 +1716,17 @@ async function renderTokens() {
     return;
   }
 
+  const tkOk = S.tokens.filter(t => !tokenAbnormal(t)).length;
+  const tkWarn = S.tokens.filter(t => t.enabled && t.quota > 0 && t.used_quota >= t.quota).length;
+  const tkOff = S.tokens.filter(t => !t.enabled || (t.expires_at && t.expires_at < Date.now())).length;
+
   $('#view').innerHTML = `
+    <div class="stat-strip">
+      <div class="stat-mini"><span>总令牌</span><b>${S.tokens.length}</b></div>
+      <div class="stat-mini ok"><span>可用</span><b>${tkOk}</b></div>
+      <div class="stat-mini warn"><span>额度用尽</span><b>${tkWarn}</b></div>
+      <div class="stat-mini err"><span>禁用 / 过期</span><b>${tkOff}</b></div>
+    </div>
     <div class="card">
       <div class="toolbar">
         <div class="search-wrap">${icon('search')}<input id="tk-q" placeholder="搜索令牌名称或备注"></div>
@@ -1570,6 +1797,7 @@ function tokenRows(list) {
         <div class="actions">
           <button class="btn btn-ghost btn-sm" data-edit-token="${t.id}" title="编辑">${icon('edit')}</button>
           <button class="btn btn-ghost btn-sm" data-reset-token="${t.id}" title="重置用量">${icon('refresh')}</button>
+          <button class="btn btn-ghost btn-sm" data-regen-token="${t.id}" title="重置密钥">${icon('key')}</button>
           <button class="btn btn-ghost btn-sm" data-del-token="${t.id}" title="删除">${icon('trash')}</button>
         </div>
       </td>
@@ -1622,6 +1850,15 @@ function bindTokenRows() {
       go('tokens');
     });
   });
+  $$('[data-regen-token]').forEach(b => b.onclick = () => {
+    const t = S.tokens.find(x => String(x.id) === b.dataset.regenToken);
+    confirmDialog('重置密钥', `确定为 <b>${esc(t.name)}</b> 生成新的 API Key？旧密钥会立即失效。`, '确认重置', async () => {
+      const r = await api(`/api/admin/tokens/${t.id}/regenerate`, { method: 'POST' });
+      toast('已生成新密钥', 'ok');
+      copy(r.key, '新密钥已复制到剪贴板');
+      go('tokens');
+    });
+  });
 }
 
 function tokenModal(t) {
@@ -1635,7 +1872,11 @@ function tokenModal(t) {
     <div class="form-row">
       <label class="field"><span>额度（Token）</span>
         <input name="quota" type="number" min="0" value="${t.quota || 0}">
-        <em class="hint">0 表示不限制</em>
+        <div class="preset-chips">
+          ${[['0', '不限'], ['100000', '100K'], ['1000000', '1M'], ['10000000', '10M']].map(([v, l]) =>
+            `<button type="button" class="preset-chip" data-preset-quota="${v}">${l}</button>`
+          ).join('')}
+        </div>
       </label>
       <label class="field"><span>限速（次/分钟）</span>
         <input name="rate_limit" type="number" min="0" value="${t.rate_limit || 0}">
@@ -1645,7 +1886,11 @@ function tokenModal(t) {
     <div class="form-row">
       <label class="field"><span>过期时间</span>
         <input name="expires_at" type="datetime-local" value="${toLocalInput(t.expires_at)}">
-        <em class="hint">留空为永不过期</em>
+        <div class="preset-chips">
+          ${[['0', '永不'], ['7', '+7天'], ['30', '+30天'], ['90', '+90天']].map(([d, l]) =>
+            `<button type="button" class="preset-chip" data-preset-exp="${d}">${l}</button>`
+          ).join('')}
+        </div>
       </label>
       <label class="field"><span>允许的模型</span>
         <input name="allowed_models" value="${esc(t.allowed_models)}" placeholder="gpt-4o,claude-*">
@@ -1669,6 +1914,13 @@ function tokenModal(t) {
       let enabled = t.enabled;
       const sw = $('#tk-enabled', el);
       sw.onclick = () => { enabled = !enabled; sw.setAttribute('aria-checked', String(enabled)); };
+      $$('[data-preset-quota]', el).forEach(b => b.onclick = () => {
+        el.querySelector('[name=quota]').value = b.dataset.presetQuota;
+      });
+      $$('[data-preset-exp]', el).forEach(b => b.onclick = () => {
+        const days = Number(b.dataset.presetExp);
+        el.querySelector('[name=expires_at]').value = days ? toLocalInput(Date.now() + days * 864e5) : '';
+      });
       $('[data-cancel]', el).onclick = close;
       $('[data-save]', el).onclick = async () => {
         const g = n => el.querySelector(`[name=${n}]`);
@@ -1726,37 +1978,58 @@ function showKeyDialog(t) {
 /* =========================================================
    12. 日志
    ========================================================= */
-async function renderLogs() {
+async function renderLogs(silent = false) {
   const f = S.logs;
   const qs = new URLSearchParams({ page: f.page, size: f.size });
   if (f.status) qs.set('status', f.status);
   if (f.q) qs.set('q', f.q);
   if (f.token_id) qs.set('token_id', f.token_id);
   if (f.channel_id) qs.set('channel_id', f.channel_id);
+  if (f.model) qs.set('model', f.model);
   const from = rangeFrom(f.range);
   if (from) qs.set('from', from);
 
-  const [{ items, total }, tokensRes, channelsRes] = await Promise.all([
+  const [{ items, total, models }, tokensRes, channelsRes] = await Promise.all([
     api('/api/admin/logs?' + qs.toString()),
     api('/api/admin/tokens'),
     api('/api/admin/channels'),
   ]);
   S.logItems = items || [];
+  S.logModels = models || [];
   const pages = Math.max(1, Math.ceil(total / f.size));
+  const hasFilter = !!(f.status || f.q || f.token_id || f.channel_id || f.model || f.range !== '7d');
 
-  $('#topbar-actions').innerHTML = `
-    <button class="btn btn-sm" id="export-logs">${icon('download')}导出 CSV</button>
-    <button class="btn btn-sm" id="refresh-logs">${icon('refresh')}刷新</button>`;
-  $('#refresh-logs').onclick = () => go('logs');
-  $('#export-logs').onclick = () => {
-    const q = new URLSearchParams();
-    if (f.status) q.set('status', f.status);
-    if (f.q) q.set('q', f.q);
-    if (f.token_id) q.set('token_id', f.token_id);
-    if (f.channel_id) q.set('channel_id', f.channel_id);
-    if (from) q.set('from', from);
-    window.location = '/api/admin/logs/export?' + q.toString();
-  };
+  if (!silent) {
+    $('#topbar-actions').innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;font-size:12.3px;color:var(--muted)">
+        <button class="switch" id="log-auto" aria-checked="${S.autoTimer ? 'true' : 'false'}" title="每 15 秒自动刷新"></button>
+        <span>自动刷新</span>
+      </div>
+      <button class="btn btn-sm" id="export-logs">${icon('download')}导出 CSV</button>
+      <button class="btn btn-sm" id="refresh-logs">${icon('refresh')}刷新</button>`;
+    $('#refresh-logs').onclick = () => go('logs');
+    $('#log-auto').onclick = e => {
+      const on = e.currentTarget.getAttribute('aria-checked') !== 'true';
+      e.currentTarget.setAttribute('aria-checked', String(on));
+      if (S.autoTimer) { clearInterval(S.autoTimer); S.autoTimer = null; }
+      if (on) {
+        S.autoTimer = setInterval(() => {
+          if (S.page !== 'logs') return;
+          renderLogs(true).catch(() => { });
+        }, 15000);
+      }
+    };
+    $('#export-logs').onclick = () => {
+      const q = new URLSearchParams();
+      if (f.status) q.set('status', f.status);
+      if (f.q) q.set('q', f.q);
+      if (f.token_id) q.set('token_id', f.token_id);
+      if (f.channel_id) q.set('channel_id', f.channel_id);
+      if (f.model) q.set('model', f.model);
+      if (from) q.set('from', from);
+      window.location = '/api/admin/logs/export?' + q.toString();
+    };
+  }
 
   const ranges = [['today', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天'], ['all', '全部']];
 
@@ -1772,6 +2045,10 @@ async function renderLogs() {
           <option value="ok" ${f.status === 'ok' ? 'selected' : ''}>成功</option>
           <option value="error" ${f.status === 'error' ? 'selected' : ''}>失败</option>
         </select>
+        <select id="log-model">
+          <option value="">全部模型</option>
+          ${S.logModels.map(m => `<option value="${esc(m)}" ${f.model === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+        </select>
         <select id="log-token">
           <option value="">全部令牌</option>
           ${(tokensRes.items || []).map(t => `<option value="${t.id}" ${String(f.token_id) === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
@@ -1780,6 +2057,7 @@ async function renderLogs() {
           <option value="">全部渠道</option>
           ${(channelsRes.items || []).map(c => `<option value="${c.id}" ${String(f.channel_id) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
         </select>
+        ${hasFilter ? `<button class="btn btn-ghost btn-sm" id="log-reset-filter">${icon('x')}清空筛选</button>` : ''}
       </div>
       <div class="table-wrap">
         <table class="table">
@@ -1829,8 +2107,15 @@ async function renderLogs() {
     };
   });
   $('#log-status').onchange = e => { S.logs.status = e.target.value; S.logs.page = 1; go('logs'); };
+  $('#log-model').onchange = e => { S.logs.model = e.target.value; S.logs.page = 1; go('logs'); };
   $('#log-token').onchange = e => { S.logs.token_id = e.target.value; S.logs.page = 1; go('logs'); };
   $('#log-channel').onchange = e => { S.logs.channel_id = e.target.value; S.logs.page = 1; go('logs'); };
+  if ($('#log-reset-filter')) {
+    $('#log-reset-filter').onclick = () => {
+      S.logs = { page: 1, size: 20, status: '', q: '', token_id: '', channel_id: '', model: '', range: '7d' };
+      go('logs');
+    };
+  }
   $$('[data-range]').forEach(b => b.onclick = () => { S.logs.range = b.dataset.range; S.logs.page = 1; go('logs'); });
 
   let timer;
@@ -1868,7 +2153,12 @@ function pageButtons(cur, total) {
 
 function openLogDrawer(l) {
   const ok = l.status > 0 && l.status < 400;
-  openDrawer({
+  const totalMs = Math.max(1, l.latency_ms || 0);
+  const ttftMs = Math.min(totalMs, Math.max(0, l.first_byte_ms || 0));
+  const ttftPct = (ttftMs / totalMs) * 100;
+  const genMs = Math.max(0, totalMs - ttftMs);
+
+  const close = openDrawer({
     title: '调用详情',
     body: `
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:18px">
@@ -1876,13 +2166,22 @@ function openLogDrawer(l) {
         <span class="mono" style="color:var(--muted)">${esc(l.path || '')}</span>
       </div>
 
-      <div class="section-title">概览</div>
+      <div class="section-title">概览与耗时</div>
       <dl class="dl">
         <dt>时间</dt><dd>${fmtTime(l.created_at)}</dd>
-        <dt>耗时</dt><dd>${l.latency_ms} ms${l.first_byte_ms > 0 ? ` · 首字 ${l.first_byte_ms} ms` : ''}</dd>
+        <dt>总耗时</dt><dd>${l.latency_ms} ms${l.first_byte_ms > 0 ? ` · 首字 ${l.first_byte_ms} ms` : ''}</dd>
         <dt>流式</dt><dd>${l.stream ? '是' : '否'}${l.retries > 0 ? ` · 重试 ${l.retries} 次` : ''}</dd>
         <dt>客户端</dt><dd class="mono">${esc(l.client_ip || '—')}</dd>
       </dl>
+      ${l.first_byte_ms > 0 && l.latency_ms > 0 ? `
+        <div class="latency-bar">
+          <div class="latency-ttft" style="width:${ttftPct.toFixed(1)}%"></div>
+          <div class="latency-gen" style="width:${(100 - ttftPct).toFixed(1)}%"></div>
+        </div>
+        <div class="latency-legend">
+          <span><i style="background:var(--brand)"></i>首字等待 ${ttftMs}ms</span>
+          <span><i style="background:var(--ok)"></i>生成传输 ${genMs}ms</span>
+        </div>` : ''}
 
       <div class="section-title">路由</div>
       <dl class="dl">
@@ -1891,6 +2190,10 @@ function openLogDrawer(l) {
         <dt>请求模型</dt><dd class="mono">${esc(l.model || '—')}</dd>
         <dt>上游模型</dt><dd class="mono">${esc(l.upstream_model || l.model || '—')}</dd>
       </dl>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        ${l.token_id ? `<button class="btn btn-sm" id="dr-filter-tok">${icon('key')}按此令牌筛选</button>` : ''}
+        ${l.channel_id ? `<button class="btn btn-sm" id="dr-filter-ch">${icon('layers')}按此渠道筛选</button>` : ''}
+      </div>
 
       <div class="section-title">用量</div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
@@ -1910,11 +2213,27 @@ function openLogDrawer(l) {
       </div>`,
   });
   $$('#drawer-root [data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy));
+  if ($('#dr-filter-tok')) {
+    $('#dr-filter-tok').onclick = () => {
+      S.logs.token_id = String(l.token_id); S.logs.page = 1; close(); go('logs');
+    };
+  }
+  if ($('#dr-filter-ch')) {
+    $('#dr-filter-ch').onclick = () => {
+      S.logs.channel_id = String(l.channel_id); S.logs.page = 1; close(); go('logs');
+    };
+  }
 }
 
 /* =========================================================
    13. 调试台
    ========================================================= */
+const PG_PRESETS = [
+  ['自我介绍', '请用三句话简洁介绍一下你自己。'],
+  ['写段 Python', '写一个 Python 快速排序函数，并附带简要注释。'],
+  ['JSON 输出', '请只返回一个包含 name、version、features(数组) 三个字段的合法 JSON 示例。'],
+];
+
 async function renderPlayground() {
   const [{ items: tokens }, { items: channels }] = await Promise.all([
     api('/api/admin/tokens'),
@@ -1961,7 +2280,11 @@ async function renderPlayground() {
               <input id="pg-temp" type="range" min="0" max="2" step="0.1" value="${S.play.temperature}" style="width:100%;accent-color:var(--brand)">
             </label>
             <label class="field"><span>最大 Token</span>
-              <input id="pg-maxtok" type="number" min="1" max="32768" value="${S.play.maxTokens}">
+              <input id="pg-maxtok" type="number" min="1" max="128000" value="${S.play.maxTokens}">
+            </label>
+            <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:14px">
+              <button type="button" class="switch" id="pg-stream" aria-checked="${S.play.stream}"></button>
+              流式输出（SSE）
             </label>
             <div class="callout" style="font-size:12px">${icon('info')}<div>请求会真实消耗令牌额度，走完整的网关链路。</div></div>
           </div>
@@ -1971,14 +2294,15 @@ async function renderPlayground() {
       <div class="card pg-main">
         <div class="card-head">
           <h3>${icon('terminal')}对话</h3>
-          <div class="aside" id="pg-usage">${channels.length} 个渠道在线</div>
+          <div class="aside" id="pg-usage">${channels.filter(c => c.enabled).length} 个渠道在线</div>
         </div>
         <div class="pg-log" id="pg-log"></div>
         <div class="pg-input">
           <textarea id="pg-input" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
           <div class="pg-input-row">
-            <span class="pg-hint" id="pg-hint">流式输出</span>
+            <span class="pg-hint" id="pg-hint">${S.play.stream ? '流式输出' : '非流式输出'}</span>
             <div class="grow"></div>
+            <button class="btn btn-sm hidden" id="pg-stop" style="color:var(--err);border-color:var(--err-line)">${icon('stop')}停止</button>
             <button class="btn btn-primary btn-sm" id="pg-send">${icon('send')}发送</button>
           </div>
         </div>
@@ -1986,6 +2310,7 @@ async function renderPlayground() {
     </div>`;
 
   $('#pg-clear').onclick = () => {
+    if (S.play.abortCtrl) S.play.abortCtrl.abort();
     S.play.messages = [];
     pgRenderMessages();
     toast('对话已清空', 'ok');
@@ -1994,7 +2319,15 @@ async function renderPlayground() {
   $('#pg-system').oninput = e => { S.play.system = e.target.value; };
   $('#pg-temp').oninput = e => { S.play.temperature = Number(e.target.value); $('#pg-temp-val').textContent = e.target.value; };
   $('#pg-maxtok').onchange = e => { S.play.maxTokens = Number(e.target.value) || 1024; };
-  $('#pg-send').onclick = pgSend;
+  $('#pg-stream').onclick = e => {
+    S.play.stream = !S.play.stream;
+    e.currentTarget.setAttribute('aria-checked', String(S.play.stream));
+    $('#pg-hint').textContent = S.play.stream ? '流式输出' : '非流式输出';
+  };
+  $('#pg-stop').onclick = () => {
+    if (S.play.abortCtrl) S.play.abortCtrl.abort();
+  };
+  $('#pg-send').onclick = () => pgSend();
   $('#pg-input').onkeydown = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); pgSend(); }
   };
@@ -2029,37 +2362,83 @@ async function loadModels() {
   }
 }
 
+function bindCodeCopies(container) {
+  const pres = container.querySelectorAll('.code-block pre');
+  container.querySelectorAll('[data-copycode]').forEach((btn, idx) => {
+    btn.onclick = () => {
+      const pre = pres[idx];
+      if (pre) copy(pre.textContent || '');
+    };
+  });
+}
+
 function pgRenderMessages() {
   const log = $('#pg-log');
   if (!log) return;
   if (!S.play.messages.length) {
     log.innerHTML = `<div class="empty" style="padding:40px 20px">
-      <div class="icon">${icon('terminal')}</div>
+      <div class="icon">${icon('sparkles')}</div>
       <h4>发一条消息试试</h4>
       <p>请求会经过渠道选择、配额校验与用量统计，和你线上调用完全一致。</p>
+      <div class="prompt-chips">
+        ${PG_PRESETS.map(([label, prompt]) => `<button type="button" class="prompt-chip" data-preset="${esc(prompt)}">${esc(label)}</button>`).join('')}
+      </div>
     </div>`;
+    $$('[data-preset]', log).forEach(b => b.onclick = () => {
+      $('#pg-input').value = b.dataset.preset;
+      pgSend();
+    });
     return;
   }
-  log.innerHTML = S.play.messages.map(m => `
-    <div class="msg ${m.role}">
+  log.innerHTML = S.play.messages.map((m, idx) => {
+    const isLastAsst = m.role === 'assistant' && idx === S.play.messages.length - 1;
+    const thinkHTML = m.reasoning ? `<details class="think-box"><summary>思考过程</summary><div class="think-content">${esc(m.reasoning)}</div></details>` : '';
+    return `
+    <div class="msg ${m.role}" data-midx="${idx}">
       <div class="msg-avatar">${m.role === 'user' ? '你' : 'AI'}</div>
       <div class="msg-body">
-        <div class="msg-role">${m.role === 'user' ? '用户' : '助手'}</div>
-        <div class="msg-text">${mdLite(m.content)}</div>
+        <div class="msg-head">
+          <div class="msg-role">${m.role === 'user' ? '用户' : '助手'}</div>
+          <div class="msg-actions">
+            <button type="button" class="icon-btn" data-mcopy="${idx}" title="复制内容">${icon('copy')}</button>
+            ${isLastAsst ? `<button type="button" class="icon-btn" data-mregen title="重新生成">${icon('refresh')}</button>` : ''}
+          </div>
+        </div>
+        ${thinkHTML}
+        <div class="msg-text">${m.role === 'assistant' ? mdRender(m.content) : esc(m.content)}</div>
+        ${m.meta ? `<div class="msg-meta">${m.meta}</div>` : ''}
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
+
+  bindCodeCopies(log);
+  $$('[data-mcopy]', log).forEach(b => b.onclick = () => {
+    const msg = S.play.messages[Number(b.dataset.mcopy)];
+    if (msg) copy(msg.content || '');
+  });
+  const regen = $('[data-mregen]', log);
+  if (regen) {
+    regen.onclick = () => {
+      if (S.play.busy) return;
+      S.play.messages.pop();
+      pgSend(true);
+    };
+  }
   log.scrollTop = log.scrollHeight;
 }
 
-async function pgSend() {
+async function pgSend(isRegen = false) {
   if (S.play.busy) return;
   const ta = $('#pg-input');
-  const text = (ta.value || '').trim();
-  if (!text) return;
-  if (!S.play.model) return toast('请先选择模型', 'err');
-
-  ta.value = '';
-  S.play.messages.push({ role: 'user', content: text });
+  if (!isRegen) {
+    const text = (ta.value || '').trim();
+    if (!text) return;
+    if (!S.play.model) return toast('请先选择模型', 'err');
+    ta.value = '';
+    S.play.messages.push({ role: 'user', content: text });
+  } else {
+    if (!S.play.model) return toast('请先选择模型', 'err');
+  }
   pgRenderMessages();
 
   const log = $('#pg-log');
@@ -2067,38 +2446,47 @@ async function pgSend() {
   wrap.className = 'msg assistant';
   wrap.innerHTML = `<div class="msg-avatar">AI</div>
     <div class="msg-body">
-      <div class="msg-role">助手</div>
+      <div class="msg-head"><div class="msg-role">助手</div></div>
+      <div class="think-wrap"></div>
       <div class="msg-text typing" data-text></div>
       <div class="msg-meta" data-meta></div>
     </div>`;
   log.appendChild(wrap);
+  const thinkWrap = wrap.querySelector('.think-wrap');
   const textEl = wrap.querySelector('[data-text]');
   const metaEl = wrap.querySelector('[data-meta]');
   log.scrollTop = log.scrollHeight;
 
+  const ctrl = new AbortController();
+  S.play.abortCtrl = ctrl;
   S.play.busy = true;
   const sendBtn = $('#pg-send');
+  const stopBtn = $('#pg-stop');
   sendBtn.disabled = true;
+  stopBtn.classList.remove('hidden');
   $('#pg-hint').textContent = '生成中...';
 
   const messages = [];
   if (S.play.system.trim()) messages.push({ role: 'system', content: S.play.system.trim() });
-  S.play.messages.forEach(m => messages.push(m));
+  S.play.messages.forEach(m => messages.push({ role: m.role, content: m.content }));
 
   const started = performance.now();
+  let ttft = 0;
   let acc = '';
+  let reasoning = '';
   let usage = null;
 
   try {
     const res = await fetch('/v1/chat/completions', {
       method: 'POST',
+      signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + pgTokenKey() },
       body: JSON.stringify({
         model: S.play.model,
         messages,
         temperature: S.play.temperature,
         max_tokens: S.play.maxTokens,
-        stream: true,
+        stream: S.play.stream,
       }),
     });
 
@@ -2111,54 +2499,94 @@ async function pgSend() {
       throw new Error(msg);
     }
 
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        chunk.split('\n').forEach(line => {
-          const t = line.trim();
-          if (!t.startsWith('data:')) return;
-          const payload = t.slice(5).trim();
-          if (!payload || payload === '[DONE]') return;
-          try {
-            const j = JSON.parse(payload);
-            if (j.usage) usage = j.usage;
-            const d = j.choices && j.choices[0] && j.choices[0].delta;
-            if (d && d.content) {
-              acc += d.content;
-              textEl.innerHTML = mdLite(acc);
-              log.scrollTop = log.scrollHeight;
-            }
-          } catch (e) { }
-        });
+    if (S.play.stream) {
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          chunk.split('\n').forEach(line => {
+            const t = line.trim();
+            if (!t.startsWith('data:')) return;
+            const payload = t.slice(5).trim();
+            if (!payload || payload === '[DONE]') return;
+            try {
+              const j = JSON.parse(payload);
+              if (j.usage) usage = j.usage;
+              const d = j.choices && j.choices[0] && j.choices[0].delta;
+              if (d) {
+                if (d.reasoning_content) {
+                  if (!ttft) ttft = Math.round(performance.now() - started);
+                  reasoning += d.reasoning_content;
+                  thinkWrap.innerHTML = `<details class="think-box" open><summary>思考过程</summary><div class="think-content">${esc(reasoning)}</div></details>`;
+                  log.scrollTop = log.scrollHeight;
+                }
+                if (d.content) {
+                  if (!ttft) ttft = Math.round(performance.now() - started);
+                  acc += d.content;
+                  textEl.innerHTML = mdRender(acc);
+                  bindCodeCopies(textEl);
+                  log.scrollTop = log.scrollHeight;
+                }
+              }
+            } catch (e) { }
+          });
+        }
+      }
+    } else {
+      const j = await res.json();
+      ttft = Math.round(performance.now() - started);
+      if (j.usage) usage = j.usage;
+      const msgObj = j.choices && j.choices[0] && j.choices[0].message;
+      if (msgObj) {
+        reasoning = msgObj.reasoning_content || '';
+        acc = msgObj.content || '';
       }
     }
 
     const ms = Math.round(performance.now() - started);
     textEl.classList.remove('typing');
-    if (!acc) textEl.innerHTML = '<span class="muted">（空响应）</span>';
+    if (!acc && !reasoning) textEl.innerHTML = '<span class="muted">（空响应）</span>';
     const tokText = usage ? `${fmtNum(usage.total_tokens)} tokens` : '用量未知';
-    metaEl.innerHTML = `<span>${ms} ms</span><span>${tokText}</span><span>${esc(S.play.model)}</span>`;
+    const speed = usage && usage.completion_tokens && ms > 0 ? `${(usage.completion_tokens / (ms / 1000)).toFixed(1)} tok/s` : '';
+    const metaHTML = [
+      ttft ? `<span>首字 ${ttft} ms</span>` : '',
+      `<span>总计 ${ms} ms</span>`,
+      `<span>${tokText}</span>`,
+      speed ? `<span>${speed}</span>` : '',
+      `<span>${esc(S.play.model)}</span>`,
+    ].filter(Boolean).join('');
+    metaEl.innerHTML = metaHTML;
     $('#pg-usage').textContent = usage
       ? `本次 ${fmtNum(usage.prompt_tokens)} 输入 / ${fmtNum(usage.completion_tokens)} 输出`
       : `${ms} ms`;
-    S.play.messages.push({ role: 'assistant', content: acc });
+    S.play.messages.push({ role: 'assistant', content: acc, reasoning, meta: metaHTML });
+    pgRenderMessages();
   } catch (e) {
     textEl.classList.remove('typing');
-    textEl.innerHTML = `<span style="color:var(--err)">请求失败：${esc(e.message)}</span>`;
-    metaEl.innerHTML = '';
+    if (e.name === 'AbortError') {
+      if (acc || reasoning) {
+        S.play.messages.push({ role: 'assistant', content: acc, reasoning, meta: '<span>已手动停止</span>' });
+        pgRenderMessages();
+      } else {
+        textEl.innerHTML = '<span class="muted">（已停止生成）</span>';
+      }
+    } else {
+      textEl.innerHTML = `<span style="color:var(--err)">请求失败：${esc(e.message)}</span>`;
+      metaEl.innerHTML = '';
+    }
   } finally {
     S.play.busy = false;
+    S.play.abortCtrl = null;
     sendBtn.disabled = false;
-    $('#pg-hint').textContent = '流式输出';
+    stopBtn.classList.add('hidden');
+    $('#pg-hint').textContent = S.play.stream ? '流式输出' : '非流式输出';
     log.scrollTop = log.scrollHeight;
   }
 }
@@ -2167,7 +2595,10 @@ async function pgSend() {
    14. 设置
    ========================================================= */
 async function renderSettings() {
-  const r = await api('/api/admin/settings');
+  const [r, health] = await Promise.all([
+    api('/api/admin/settings'),
+    fetch('/healthz').then(x => x.json()).catch(() => null),
+  ]);
   S.settings = r.settings || {};
   const st = S.settings;
   const hours = Math.floor((r.uptime || 0) / 3600);
@@ -2182,18 +2613,28 @@ async function renderSettings() {
             <label class="field"><span>站点名称</span>
               <input id="set-site" value="${esc(st.site_name || 'AI Gateway')}" maxlength="40">
             </label>
-            <div class="form-row">
+            <div class="form-row-3">
               <label class="field"><span>失败重试次数</span>
                 <input id="set-retries" type="number" min="0" max="10" value="${esc(st.max_retries || '2')}">
               </label>
               <label class="field"><span>请求超时（秒）</span>
                 <input id="set-timeout" type="number" min="5" max="3600" value="${esc(st.request_timeout || '300')}">
               </label>
+              <label class="field"><span>首字超时（秒）</span>
+                <input id="set-header-timeout" type="number" min="5" max="300" value="${esc(st.header_timeout || '60')}">
+              </label>
             </div>
-            <label class="field"><span>登录有效期（小时）</span>
-              <input id="set-ttl" type="number" min="1" max="8760" value="${esc(st.session_ttl_hours || '168')}">
-              <em class="hint">修改后对新登录生效，168 小时 = 7 天</em>
-            </label>
+            <div class="form-row-3">
+              <label class="field"><span>默认最大 Token</span>
+                <input id="set-max-tokens" type="number" min="1" max="128000" value="${esc(st.default_max_tokens || '4096')}">
+              </label>
+              <label class="field"><span>Azure API 版本</span>
+                <input id="set-azure-ver" value="${esc(st.azure_api_version || '2024-02-01')}" maxlength="40">
+              </label>
+              <label class="field"><span>登录有效期（小时）</span>
+                <input id="set-ttl" type="number" min="1" max="8760" value="${esc(st.session_ttl_hours || '168')}">
+              </label>
+            </div>
             <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:16px">
               <button type="button" class="switch" id="set-admin-relay" aria-checked="${st.allow_admin_relay === '1'}"></button>
               允许管理员会话直接调用 /v1（便于调试）
@@ -2251,12 +2692,16 @@ async function renderSettings() {
         </div>
 
         <div class="card mt">
-          <div class="card-head"><h3>${icon('info')}运行信息</h3></div>
+          <div class="card-head">
+            <h3>${icon('info')}运行信息</h3>
+            ${health && health.status === 'ok' ? '<span class="badge ok dot">健康检查正常</span>' : '<span class="badge warn">未知</span>'}
+          </div>
           <div class="card-pad">
             <div class="kv">
               <div class="kv-row"><span>版本</span><span class="mono">v${esc(r.version)}</span></div>
               <div class="kv-row"><span>运行时长</span><span>${hours} 小时 ${mins} 分</span></div>
               <div class="kv-row"><span>接口地址</span><span class="mono">${esc(location.origin)}/v1</span></div>
+              <div class="kv-row"><span>健康端点</span><span class="mono">${esc(location.origin)}/healthz</span></div>
               <div class="kv-row"><span>数据文件</span><span class="mono">${esc(r.data_dir)}/gateway.db</span></div>
             </div>
             <div class="callout" style="margin-top:14px">${icon('info')}<div>备份只需复制 <code>gateway.db</code> 一个文件，渠道、令牌与日志都在里面。</div></div>
@@ -2272,6 +2717,7 @@ async function renderSettings() {
   };
 
   $('#save-settings').onclick = async () => {
+    $('#set-err').textContent = '';
     const btn = $('#save-settings');
     btn.disabled = true;
     try {
@@ -2281,6 +2727,9 @@ async function renderSettings() {
           site_name: $('#set-site').value.trim(),
           max_retries: $('#set-retries').value,
           request_timeout: $('#set-timeout').value,
+          header_timeout: $('#set-header-timeout').value,
+          default_max_tokens: $('#set-max-tokens').value,
+          azure_api_version: $('#set-azure-ver').value.trim(),
           session_ttl_hours: $('#set-ttl').value,
           log_retention_days: $('#set-retention').value,
           allow_admin_relay: adminSwitch.getAttribute('aria-checked') === 'true' ? '1' : '0',

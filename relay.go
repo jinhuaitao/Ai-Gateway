@@ -872,7 +872,8 @@ func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Bu
 		} `json:"usage"`
 		Choices []struct {
 			Delta struct {
-				Content string `json:"content"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
 			} `json:"delta"`
 			Text string `json:"text"`
 		} `json:"choices"`
@@ -901,6 +902,7 @@ func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Bu
 	if content.Len() < 1<<20 {
 		for _, ch := range obj.Choices {
 			content.WriteString(ch.Delta.Content)
+			content.WriteString(ch.Delta.ReasoningContent)
 			content.WriteString(ch.Text)
 		}
 	}

@@ -233,6 +233,7 @@ var defaultSettings = map[string]string{
 	"default_max_tokens":  "4096",
 	"disable_failover_on": "400",
 	"session_ttl_hours":   "168",
+	"azure_api_version":   "2024-02-01",
 	"proxy_url":           "",
 }
 
@@ -548,6 +549,15 @@ func (a *App) ResetTokenUsage(id int64) error {
 	return err
 }
 
+func (a *App) RegenerateTokenKey(id int64) (string, error) {
+	key := newAPIKey()
+	_, err := a.db.Exec(`UPDATE tokens SET key=? WHERE id=?`, key, id)
+	if err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
 func (a *App) ToggleToken(id int64, enabled bool) error {
 	_, err := a.db.Exec(`UPDATE tokens SET enabled=? WHERE id=?`, b2i(enabled), id)
 	return err
@@ -715,6 +725,25 @@ func (a *App) DeleteLogsBefore(ts int64) (int64, error) {
 func (a *App) ClearLogs() error {
 	_, err := a.db.Exec(`DELETE FROM logs`)
 	return err
+}
+
+func (a *App) DistinctLogModels(limit int) []string {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := a.db.Query(`SELECT DISTINCT model FROM logs WHERE model!='' ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return []string{}
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var m string
+		if rows.Scan(&m) == nil && m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // ---------- 统计 ----------

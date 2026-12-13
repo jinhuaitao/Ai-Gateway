@@ -71,19 +71,59 @@ func convertToAnthropic(obj map[string]any, model string, defaultMax int) ([]byt
 				}
 			case "user", "assistant":
 				blocks := anthropicContent(m["content"])
+				if role == "assistant" {
+					if tcs, ok := m["tool_calls"].([]any); ok {
+						for _, tcRaw := range tcs {
+							tc, ok := tcRaw.(map[string]any)
+							if !ok {
+								continue
+							}
+							fn, _ := tc["function"].(map[string]any)
+							if fn == nil {
+								continue
+							}
+							var inputObj any = map[string]any{}
+							if argStr, ok := fn["arguments"].(string); ok && strings.TrimSpace(argStr) != "" {
+								var parsed any
+								if json.Unmarshal([]byte(argStr), &parsed) == nil && parsed != nil {
+									inputObj = parsed
+								}
+							}
+							id, _ := tc["id"].(string)
+							blocks = append(blocks, map[string]any{
+								"type":  "tool_use",
+								"id":    id,
+								"name":  fn["name"],
+								"input": inputObj,
+							})
+						}
+					}
+				}
 				if len(blocks) == 0 {
 					continue
 				}
 				messages = append(messages, map[string]any{"role": role, "content": blocks})
 			case "tool":
 				t := contentToText(m["content"])
-				messages = append(messages, map[string]any{
-					"role": "user",
-					"content": []any{map[string]any{
-						"type": "text",
-						"text": "工具返回结果：" + t,
-					}},
-				})
+				tcid, _ := m["tool_call_id"].(string)
+				if tcid != "" {
+					messages = append(messages, map[string]any{
+						"role": "user",
+						"content": []any{map[string]any{
+							"type":        "tool_result",
+							"tool_use_id": tcid,
+							"content":     t,
+						}},
+					})
+				} else {
+					messages = append(messages, map[string]any{
+						"role": "user",
+						"content": []any{map[string]any{
+							"type": "text",
+							"text": "工具返回结果：" + t,
+						}},
+					})
+				}
 			}
 		}
 	}
@@ -375,11 +415,19 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 				payload := bytes.TrimSpace(trimmed[5:])
 				if len(payload) > 0 {
 					var ev struct {
-						Type  string `json:"type"`
+						Type         string `json:"type"`
+						Index        int    `json:"index"`
+						ContentBlock struct {
+							Type string `json:"type"`
+							ID   string `json:"id"`
+							Name string `json:"name"`
+						} `json:"content_block"`
 						Delta struct {
-							Type       string `json:"type"`
-							Text       string `json:"text"`
-							StopReason string `json:"stop_reason"`
+							Type        string `json:"type"`
+							Text        string `json:"text"`
+							Thinking    string `json:"thinking"`
+							PartialJSON string `json:"partial_json"`
+							StopReason  string `json:"stop_reason"`
 						} `json:"delta"`
 						Message struct {
 							Usage struct {
@@ -398,10 +446,36 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 							if ev.Message.Usage.InputTokens > 0 {
 								rc.promptTokens = ev.Message.Usage.InputTokens
 							}
+						case "content_block_start":
+							if ev.ContentBlock.Type == "tool_use" {
+								send(map[string]any{
+									"tool_calls": []any{map[string]any{
+										"index": ev.Index,
+										"id":    ev.ContentBlock.ID,
+										"type":  "function",
+										"function": map[string]any{
+											"name":      ev.ContentBlock.Name,
+											"arguments": "",
+										},
+									}},
+								}, nil, nil)
+							}
 						case "content_block_delta":
 							if ev.Delta.Text != "" {
 								content.WriteString(ev.Delta.Text)
 								send(map[string]any{"content": ev.Delta.Text}, nil, nil)
+							} else if ev.Delta.Thinking != "" {
+								content.WriteString(ev.Delta.Thinking)
+								send(map[string]any{"reasoning_content": ev.Delta.Thinking}, nil, nil)
+							} else if ev.Delta.PartialJSON != "" {
+								send(map[string]any{
+									"tool_calls": []any{map[string]any{
+										"index": ev.Index,
+										"function": map[string]any{
+											"arguments": ev.Delta.PartialJSON,
+										},
+									}},
+								}, nil, nil)
 							}
 						case "message_delta":
 							if ev.Delta.StopReason != "" {
