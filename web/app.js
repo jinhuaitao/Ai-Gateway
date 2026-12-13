@@ -290,51 +290,160 @@ function openDrawer({ title, body }) {
 /* ---- 模型选择下拉（自绘，避免 datalist 在各浏览器表现不一致） ---- */
 let upstreamModels = [];
 let pickMenuEl = null;
+let pickState = null;   // { input, btns, i }
+let pickMuteUntil = 0;  // 选中后短暂忽略 focus/input，避免下拉被自己重新弹开
+
+const PICK_MAX_H = 264;     // 下拉最大高度
+const PICK_MIN_W = 210;     // 下拉最小宽度
+const PICK_MAX_ITEMS = 300; // 一次最多渲染多少项
 
 function closePickMenu() {
   if (pickMenuEl) {
     pickMenuEl.remove();
     pickMenuEl = null;
   }
+  pickState = null;
 }
 
-function openPickMenu(input, models) {
+// 高亮某一项，并把它滚进可视区域（键盘上下移动、打开时定位当前值都靠它）
+function pickSetActive(i) {
+  if (!pickMenuEl || !pickState || !pickState.btns.length) return;
+  const n = pickState.btns.length;
+  pickState.i = ((i % n) + n) % n;
+  pickState.btns.forEach((b, k) => b.classList.toggle('act', k === pickState.i));
+  const btn = pickState.btns[pickState.i];
+  const top = btn.offsetTop;
+  const bottom = top + btn.offsetHeight;
+  if (top < pickMenuEl.scrollTop) {
+    pickMenuEl.scrollTop = top - 6;
+  } else if (bottom > pickMenuEl.scrollTop + pickMenuEl.clientHeight) {
+    pickMenuEl.scrollTop = bottom - pickMenuEl.clientHeight + 6;
+  }
+}
+
+function pickChoose(v) {
+  const st = pickState;
+  if (!st) return;
+  const input = st.input;
+  pickMuteUntil = Date.now() + 220;
   closePickMenu();
-  const kw = (input.value || '').trim().toLowerCase();
-  const opts = models.filter(m => !kw || m.toLowerCase().includes(kw));
-  if (!opts.length) {
-    toast(models.length ? '没有匹配的模型' : '先点「从上游获取模型」拉取列表', 'err');
+  input.value = v;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+}
+
+function openPickMenu(input, models, opts = {}) {
+  const silent = !!opts.silent;
+  const all = models || [];
+  // 只有「正在输入」时才按输入框内容过滤；点箭头/聚焦时展示完整列表，
+  // 否则已填好模型名再打开下拉就只剩一条，等于选不了别的
+  const kw = opts.filter === false ? '' : (input.value || '').trim().toLowerCase();
+  const list = all.filter(m => !kw || m.toLowerCase().includes(kw));
+
+  closePickMenu();
+  if (!list.length) {
+    if (!silent) toast(all.length ? '没有匹配的模型' : '先点「从上游获取模型」拉取列表', 'err');
     return;
   }
-  const rect = input.getBoundingClientRect();
+
+  const shown = list.slice(0, PICK_MAX_ITEMS);
   const menu = document.createElement('div');
   menu.className = 'mm-menu';
-  menu.innerHTML = opts.slice(0, 300).map(m =>
+  menu.innerHTML = shown.map(m =>
     `<button type="button" class="mm-opt${m === input.value ? ' on' : ''}" data-v="${esc(m)}">${esc(m)}</button>`
-  ).join('');
+  ).join('') + (list.length > shown.length
+    ? `<div class="mm-more">共 ${list.length} 个，已显示前 ${shown.length} 个，继续输入可筛选</div>`
+    : '');
   document.body.appendChild(menu);
+  pickMenuEl = menu;
 
-  const h = Math.min(264, opts.length * 31 + 10);
-  const below = window.innerHeight - rect.bottom;
-  menu.style.left = Math.min(rect.left, window.innerWidth - Math.max(rect.width, 210) - 10) + 'px';
-  menu.style.width = Math.max(rect.width, 210) + 'px';
-  menu.style.top = (below < h + 10 && rect.top > h + 10) ? (rect.top - h - 6) + 'px' : (rect.bottom + 4) + 'px';
+  // 定位：优先向下展开，下方空间不足则向上；高度限制在可视区域内，
+  // 保证任何一项都能通过滚动/键盘到达（之前直接顶到窗口外，底部选项永远点不到）
+  const rect = input.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const pad = 8;
+  const gap = 4;
+  const width = Math.min(Math.max(rect.width, PICK_MIN_W), Math.max(vw - pad * 2, 120));
+  const below = vh - rect.bottom - gap - pad;
+  const above = rect.top - gap - pad;
+  const goDown = below >= Math.min(PICK_MAX_H, 180) || below >= above;
+  let maxH = Math.min(PICK_MAX_H, goDown ? below : above);
+  maxH = Math.max(Math.min(maxH, vh - pad * 2), 96);
 
-  menu.querySelectorAll('.mm-opt').forEach(btn => {
+  menu.style.width = width + 'px';
+  menu.style.maxHeight = maxH + 'px';
+  menu.style.left = Math.min(Math.max(pad, rect.left), Math.max(pad, vw - width - pad)) + 'px';
+
+  const h = menu.offsetHeight;
+  let top = goDown ? rect.bottom + gap : rect.top - gap - h;
+  top = Math.min(Math.max(pad, top), Math.max(pad, vh - h - pad));
+  menu.style.top = top + 'px';
+
+  const btns = Array.from(menu.querySelectorAll('.mm-opt'));
+  const cur = shown.findIndex(m => m === input.value);
+  pickState = { input, btns, i: cur >= 0 ? cur : 0 };
+  pickSetActive(pickState.i);
+
+  btns.forEach((btn, idx) => {
+    btn.addEventListener('mouseenter', () => {
+      if (pickState && pickState.btns[idx] === btn) pickSetActive(idx);
+    });
     btn.addEventListener('mousedown', e => {
-      e.preventDefault();
-      input.value = btn.dataset.v;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      closePickMenu();
+      e.preventDefault(); // 保持输入框焦点，选完可以接着输入
+      pickChoose(btn.dataset.v);
     });
   });
-  pickMenuEl = menu;
+
+  if (opts.focus) {
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+  }
 }
 
-document.addEventListener('mousedown', e => {
-  if (pickMenuEl && !pickMenuEl.contains(e.target) && !e.target.closest('.mm-pick')) closePickMenu();
+// 键盘交互挂在 document 上（捕获阶段）：焦点可能停在右侧箭头上，
+// 只绑在 input 上会导致 ↑↓ 变成滚动页面、进而把下拉关掉
+document.addEventListener('keydown', e => {
+  if (!pickMenuEl || !pickState) return;
+  const st = pickState;
+  switch (e.key) {
+    case 'ArrowDown': e.preventDefault(); e.stopPropagation(); pickSetActive(st.i + 1); break;
+    case 'ArrowUp': e.preventDefault(); e.stopPropagation(); pickSetActive(st.i - 1); break;
+    case 'Home': e.preventDefault(); e.stopPropagation(); pickSetActive(0); break;
+    case 'End': e.preventDefault(); e.stopPropagation(); pickSetActive(st.btns.length - 1); break;
+    case 'PageDown': e.preventDefault(); e.stopPropagation(); pickSetActive(st.i + 8); break;
+    case 'PageUp': e.preventDefault(); e.stopPropagation(); pickSetActive(st.i - 8); break;
+    case 'Enter':
+      e.preventDefault();
+      e.stopPropagation();
+      if (st.btns[st.i]) pickChoose(st.btns[st.i].dataset.v);
+      break;
+    case 'Escape':
+      e.preventDefault();
+      e.stopPropagation();
+      closePickMenu();
+      break;
+    case 'Tab':
+      closePickMenu();
+      break;
+  }
 }, true);
-window.addEventListener('scroll', closePickMenu, true);
+
+document.addEventListener('mousedown', e => {
+  if (!pickMenuEl) return;
+  if (pickMenuEl.contains(e.target)) return;
+  if (e.target.closest && (e.target.closest('.mm-pick') || e.target.closest('.mm-to'))) return;
+  closePickMenu();
+}, true);
+
+// 只有「下拉之外」发生滚动时才收起；下拉自身滚动必须放行，
+// 否则鼠标滚轮一滚就触发 scroll 把菜单关掉，表现就是「列表不能上下移动」
+window.addEventListener('scroll', e => {
+  if (!pickMenuEl) return;
+  const t = e.target;
+  if (t === pickMenuEl || (t && t.nodeType === 1 && pickMenuEl.contains(t))) return;
+  closePickMenu();
+}, true);
+
 window.addEventListener('resize', closePickMenu);
 
 /* =========================================================
@@ -1154,23 +1263,32 @@ function channelModal(ch) {
         pickBtn.onclick = async e => {
           e.preventDefault();
           if (!upstreamModels.length) await doFetch(true);
-          openPickMenu(toInput, upstreamModels);
+          openPickMenu(toInput, upstreamModels, { focus: true, filter: false });
         };
         row.querySelector('.mm-del').onclick = () => {
           row.remove();
           if (!mmBox.children.length) addMMRow();
           if (typeof updateDerived === 'function') updateDerived();
         };
-        toInput.addEventListener('focus', () => { if (upstreamModels.length) openPickMenu(toInput, upstreamModels); });
-        toInput.addEventListener('input', () => { if (pickMenuEl) openPickMenu(toInput, upstreamModels); });
+        toInput.addEventListener('focus', () => {
+          if (pickMuteUntil > Date.now()) return;
+          if (pickMenuEl && pickState && pickState.input === toInput) return;
+          if (upstreamModels.length) openPickMenu(toInput, upstreamModels, { silent: true, filter: false });
+        });
+        toInput.addEventListener('click', () => {
+          if (!pickMenuEl && upstreamModels.length) openPickMenu(toInput, upstreamModels, { silent: true, filter: false });
+        });
+        toInput.addEventListener('input', () => {
+          if (pickMuteUntil > Date.now()) return;
+          if (upstreamModels.length) openPickMenu(toInput, upstreamModels, { silent: true });
+        });
 
-        // 在最后一行的输入框里回车 = 新增一行
+        // 在最后一行的输入框里回车 = 新增一行（下拉展开时回车用于选中模型）
         row.querySelectorAll('input').forEach(inp => {
           inp.addEventListener('keydown', e => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              if (row === mmBox.lastElementChild) addMMRow();
-            }
+            if (e.key !== 'Enter' || pickMenuEl) return;
+            e.preventDefault();
+            if (row === mmBox.lastElementChild) addMMRow();
           });
         });
         mmBox.appendChild(row);
