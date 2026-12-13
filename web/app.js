@@ -701,6 +701,14 @@ const PAGE_META = {
   settings: ['设置', '站点参数、网络代理与安全'],
 };
 
+const VALID_PAGES = NAV.flatMap(g => g.items.map(it => it.key));
+
+// 从地址栏 hash 读取当前页面，非法或为空时回落到仪表盘
+function pageFromHash() {
+  const p = (location.hash || '').replace(/^#\/?/, '').split(/[?/]/)[0];
+  return VALID_PAGES.includes(p) ? p : 'dashboard';
+}
+
 function enterApp(user) {
   S.user = user;
   $('#setup').classList.add('hidden');
@@ -727,11 +735,17 @@ function enterApp(user) {
     location.reload();
   };
 
-  go('dashboard');
+  go(pageFromHash());
 }
 
 async function go(page) {
+  if (!VALID_PAGES.includes(page)) page = 'dashboard';
   S.page = page;
+  // 同步到地址栏，刷新后仍能停留在当前页面（replaceState 不新增历史记录）
+  const target = '#/' + page;
+  if (location.hash !== target) {
+    try { history.replaceState(null, '', target); } catch (e) { location.hash = '/' + page; }
+  }
   if (S.autoTimer) { clearInterval(S.autoTimer); S.autoTimer = null; }
   $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page === page));
   const [title, sub] = PAGE_META[page] || ['', ''];
