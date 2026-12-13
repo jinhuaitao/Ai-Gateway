@@ -402,7 +402,8 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		writeChunk(delta, finish, usage)
 	}
 
-	reader := bufio.NewReaderSize(resp.Body, 64*1024)
+	reader := getBufReader(resp.Body)
+	defer putBufReader(reader)
 	var content strings.Builder
 	finishReason := "stop"
 	streamErr := ""

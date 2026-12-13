@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -40,6 +41,12 @@ type Channel struct {
 	LastUsedAt   int64  `json:"last_used_at"`
 	CreatedAt    int64  `json:"created_at"`
 	UpdatedAt    int64  `json:"updated_at"`
+
+	parsedModels  []string
+	parsedMap     map[string]string
+	parsedMapKeys []string
+	parsedKeys    []string
+	parsedHeaders map[string]string
 }
 
 type Token struct {
@@ -185,6 +192,9 @@ func migrate(db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_created ON logs(created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_token ON logs(token_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_logs_status_created ON logs(status, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_logs_channel_created ON logs(channel_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_logs_model ON logs(model)`,
 		`CREATE TABLE IF NOT EXISTS settings (
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
@@ -380,6 +390,47 @@ func scanChannel(sc interface{ Scan(...any) error }) (*Channel, error) {
 	return c, nil
 }
 
+func prepareChannel(c *Channel) {
+	c.parsedModels = splitModels(c.Models)
+	c.parsedKeys = splitKeys(c.APIKey)
+	if c.ModelMapping != "" {
+		var m map[string]string
+		if json.Unmarshal([]byte(c.ModelMapping), &m) == nil && len(m) > 0 {
+			c.parsedMap = m
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			c.parsedMapKeys = keys
+		}
+	}
+	if c.ExtraHeaders != "" {
+		var h map[string]string
+		if json.Unmarshal([]byte(c.ExtraHeaders), &h) == nil && len(h) > 0 {
+			c.parsedHeaders = h
+		}
+	}
+}
+
+func (a *App) cachedEnabledChannels() ([]*Channel, error) {
+	if p := a.chCache.Load(); p != nil {
+		return *p, nil
+	}
+	list, err := a.ListChannels(true)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range list {
+		prepareChannel(c)
+	}
+	a.chCache.Store(&list)
+	return list, nil
+}
+
+func (a *App) invalidateChannelCache() {
+	a.chCache.Store(nil)
+}
+
 func (a *App) ListChannels(onlyEnabled bool) ([]*Channel, error) {
 	q := `SELECT ` + channelCols + ` FROM channels`
 	if onlyEnabled {
@@ -431,6 +482,7 @@ func (a *App) SaveChannel(c *Channel) (*Channel, error) {
 		}
 		c.ID, _ = res.LastInsertId()
 		c.CreatedAt, c.UpdatedAt = now, now
+		a.invalidateChannelCache()
 		return c, nil
 	}
 	_, err := a.db.Exec(`UPDATE channels SET name=?,type=?,base_url=?,api_key=?,api_version=?,models=?,model_mapping=?,extra_headers=?,weight=?,priority=?,timeout=?,enabled=?,updated_at=? WHERE id=?`,
@@ -440,25 +492,41 @@ func (a *App) SaveChannel(c *Channel) (*Channel, error) {
 		return nil, err
 	}
 	c.UpdatedAt = now
+	a.invalidateChannelCache()
 	return c, nil
 }
 
 func (a *App) DeleteChannel(id int64) error {
 	_, err := a.db.Exec(`DELETE FROM channels WHERE id=?`, id)
+	if err == nil {
+		a.invalidateChannelCache()
+	}
 	return err
 }
 
 func (a *App) MarkChannelError(id int64, msg string) {
 	msg = truncate(msg, 500)
+	a.chOKMu.Store(id, int64(0))
 	a.db.Exec(`UPDATE channels SET last_error=?, last_used_at=? WHERE id=?`, msg, nowMs(), id)
+	a.invalidateChannelCache()
 }
 
 func (a *App) MarkChannelOK(id int64) {
-	a.db.Exec(`UPDATE channels SET last_error='', last_used_at=? WHERE id=?`, nowMs(), id)
+	now := nowMs()
+	if v, ok := a.chOKMu.Load(id); ok {
+		if prev, _ := v.(int64); prev > 0 && now-prev < 5000 {
+			return
+		}
+	}
+	a.chOKMu.Store(id, now)
+	a.db.Exec(`UPDATE channels SET last_error='', last_used_at=? WHERE id=?`, now, id)
 }
 
 func (a *App) ToggleChannel(id int64, enabled bool) error {
 	_, err := a.db.Exec(`UPDATE channels SET enabled=?, updated_at=? WHERE id=?`, b2i(enabled), nowMs(), id)
+	if err == nil {
+		a.invalidateChannelCache()
+	}
 	return err
 }
 
@@ -503,12 +571,36 @@ func (a *App) GetToken(id int64) (*Token, error) {
 	return t, err
 }
 
+func (a *App) invalidateTokenCache() {
+	a.tokMu.Lock()
+	a.tokCache = map[string]*Token{}
+	a.tokMu.Unlock()
+}
+
 func (a *App) GetTokenByKey(key string) (*Token, error) {
+	a.tokMu.RLock()
+	if cached, ok := a.tokCache[key]; ok {
+		cp := *cached
+		a.tokMu.RUnlock()
+		return &cp, nil
+	}
+	a.tokMu.RUnlock()
+
 	t, err := scanToken(a.db.QueryRow(`SELECT `+tokenCols+` FROM tokens WHERE key=?`, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return t, err
+	if err != nil {
+		return nil, err
+	}
+	a.tokMu.Lock()
+	if a.tokCache == nil {
+		a.tokCache = map[string]*Token{}
+	}
+	cp := *t
+	a.tokCache[key] = &cp
+	a.tokMu.Unlock()
+	return t, nil
 }
 
 func (a *App) SaveToken(t *Token) (*Token, error) {
@@ -525,6 +617,7 @@ func (a *App) SaveToken(t *Token) (*Token, error) {
 		}
 		t.ID, _ = res.LastInsertId()
 		t.CreatedAt = now
+		a.invalidateTokenCache()
 		return t, nil
 	}
 	_, err := a.db.Exec(`UPDATE tokens SET name=?,quota=?,expires_at=?,allowed_models=?,rate_limit=?,enabled=?,note=? WHERE id=?`,
@@ -532,20 +625,37 @@ func (a *App) SaveToken(t *Token) (*Token, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.invalidateTokenCache()
 	return t, nil
 }
 
 func (a *App) DeleteToken(id int64) error {
 	_, err := a.db.Exec(`DELETE FROM tokens WHERE id=?`, id)
+	if err == nil {
+		a.invalidateTokenCache()
+	}
 	return err
 }
 
 func (a *App) AddTokenUsage(id int64, tokens int) {
-	a.db.Exec(`UPDATE tokens SET used_quota=used_quota+?, last_used_at=? WHERE id=?`, tokens, nowMs(), id)
+	now := nowMs()
+	a.tokMu.Lock()
+	for _, t := range a.tokCache {
+		if t.ID == id {
+			t.UsedQuota += int64(tokens)
+			t.LastUsedAt = now
+			break
+		}
+	}
+	a.tokMu.Unlock()
+	a.db.Exec(`UPDATE tokens SET used_quota=used_quota+?, last_used_at=? WHERE id=?`, tokens, now, id)
 }
 
 func (a *App) ResetTokenUsage(id int64) error {
 	_, err := a.db.Exec(`UPDATE tokens SET used_quota=0 WHERE id=?`, id)
+	if err == nil {
+		a.invalidateTokenCache()
+	}
 	return err
 }
 
@@ -555,25 +665,94 @@ func (a *App) RegenerateTokenKey(id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	a.invalidateTokenCache()
 	return key, nil
 }
 
 func (a *App) ToggleToken(id int64, enabled bool) error {
 	_, err := a.db.Exec(`UPDATE tokens SET enabled=? WHERE id=?`, b2i(enabled), id)
+	if err == nil {
+		a.invalidateTokenCache()
+	}
 	return err
 }
 
 // ---------- 日志 ----------
 
+const insertLogSQL = `INSERT INTO logs(created_at,token_id,token_name,channel_id,channel_name,model,upstream_model,
+	prompt_tokens,completion_tokens,total_tokens,latency_ms,first_byte_ms,status,stream,retries,client_ip,path,error)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+
 func (a *App) InsertLog(l *LogEntry) {
-	_, err := a.db.Exec(`INSERT INTO logs(created_at,token_id,token_name,channel_id,channel_name,model,upstream_model,
-		prompt_tokens,completion_tokens,total_tokens,latency_ms,first_byte_ms,status,stream,retries,client_ip,path,error)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		l.CreatedAt, l.TokenID, l.TokenName, l.ChannelID, l.ChannelName, l.Model, l.UpstreamModel,
-		l.PromptTokens, l.CompletionTokens, l.TotalTokens, l.LatencyMs, l.FirstByteMs, l.Status, b2i(l.Stream),
-		l.Retries, l.ClientIP, l.Path, l.Error)
+	if a.logCh != nil {
+		select {
+		case a.logCh <- l:
+			return
+		default:
+		}
+	}
+	a.insertLogBatch([]*LogEntry{l})
+}
+
+func (a *App) logWriterLoop() {
+	defer close(a.logDone)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	batch := make([]*LogEntry, 0, 64)
+	flush := func() {
+		if len(batch) == 0 {
+			return
+		}
+		a.insertLogBatch(batch)
+		batch = batch[:0]
+	}
+	for {
+		select {
+		case l, ok := <-a.logCh:
+			if !ok {
+				flush()
+				return
+			}
+			batch = append(batch, l)
+			if len(batch) >= 64 {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
+		}
+	}
+}
+
+func (a *App) insertLogBatch(batch []*LogEntry) {
+	if len(batch) == 1 {
+		l := batch[0]
+		if _, err := a.db.Exec(insertLogSQL,
+			l.CreatedAt, l.TokenID, l.TokenName, l.ChannelID, l.ChannelName, l.Model, l.UpstreamModel,
+			l.PromptTokens, l.CompletionTokens, l.TotalTokens, l.LatencyMs, l.FirstByteMs, l.Status, b2i(l.Stream),
+			l.Retries, l.ClientIP, l.Path, l.Error); err != nil {
+			log.Printf("写日志失败: %v", err)
+		}
+		return
+	}
+	tx, err := a.db.Begin()
 	if err != nil {
-		log.Printf("写日志失败: %v", err)
+		log.Printf("开启日志事务失败: %v", err)
+		return
+	}
+	stmt, err := tx.Prepare(insertLogSQL)
+	if err != nil {
+		_ = tx.Rollback()
+		log.Printf("准备日志语句失败: %v", err)
+		return
+	}
+	for _, l := range batch {
+		_, _ = stmt.Exec(l.CreatedAt, l.TokenID, l.TokenName, l.ChannelID, l.ChannelName, l.Model, l.UpstreamModel,
+			l.PromptTokens, l.CompletionTokens, l.TotalTokens, l.LatencyMs, l.FirstByteMs, l.Status, b2i(l.Stream),
+			l.Retries, l.ClientIP, l.Path, l.Error)
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		log.Printf("提交日志事务失败: %v", err)
 	}
 }
 
@@ -804,14 +983,34 @@ type ChannelHealth struct {
 	Errors     int    `json:"errors"`
 }
 
-func (a *App) querySummary(from, to int64) Summary {
-	s := Summary{}
-	var avg float64
-	q := `SELECT COUNT(*), COALESCE(SUM(total_tokens),0), COALESCE(SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END),0), COALESCE(AVG(CASE WHEN status>0 AND status<400 THEN latency_ms END),0)
-		FROM logs WHERE created_at>=? AND created_at<=?`
-	_ = a.db.QueryRow(q, from, to).Scan(&s.Requests, &s.Tokens, &s.Errors, &avg)
-	s.AvgLatency = int(avg + 0.5)
-	return s
+func (a *App) queryAllSummaries(todayStart, yStart int64) (today, yesterday, total Summary) {
+	var tAvg, yAvg, totAvg float64
+	q := `SELECT
+		COALESCE(SUM(CASE WHEN created_at>=? THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN created_at>=? THEN total_tokens ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN created_at>=? AND status>=400 THEN 1 ELSE 0 END),0),
+		COALESCE(AVG(CASE WHEN created_at>=? AND status>0 AND status<400 THEN latency_ms END),0),
+		COALESCE(SUM(CASE WHEN created_at>=? AND created_at<? THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN created_at>=? AND created_at<? THEN total_tokens ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN created_at>=? AND created_at<? AND status>=400 THEN 1 ELSE 0 END),0),
+		COALESCE(AVG(CASE WHEN created_at>=? AND created_at<? AND status>0 AND status<400 THEN latency_ms END),0),
+		COUNT(*),
+		COALESCE(SUM(total_tokens),0),
+		COALESCE(SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END),0),
+		COALESCE(AVG(CASE WHEN status>0 AND status<400 THEN latency_ms END),0)
+		FROM logs`
+	_ = a.db.QueryRow(q,
+		todayStart, todayStart, todayStart, todayStart,
+		yStart, todayStart, yStart, todayStart, yStart, todayStart, yStart, todayStart,
+	).Scan(
+		&today.Requests, &today.Tokens, &today.Errors, &tAvg,
+		&yesterday.Requests, &yesterday.Tokens, &yesterday.Errors, &yAvg,
+		&total.Requests, &total.Tokens, &total.Errors, &totAvg,
+	)
+	today.AvgLatency = int(tAvg + 0.5)
+	yesterday.AvgLatency = int(yAvg + 0.5)
+	total.AvgLatency = int(totAvg + 0.5)
+	return
 }
 
 func (a *App) Stats() (*StatsResult, error) {
@@ -821,10 +1020,11 @@ func (a *App) Stats() (*StatsResult, error) {
 	weekStart := todayStart - 6*86400000
 	hourStart := now.UnixMilli() - 23*3600000
 
+	tod, yest, tot := a.queryAllSummaries(todayStart, yStart)
 	res := &StatsResult{
-		Today:        a.querySummary(todayStart, nowMs()),
-		Yesterday:    a.querySummary(yStart, todayStart-1),
-		Total:        a.querySummary(0, nowMs()),
+		Today:        tod,
+		Yesterday:    yest,
+		Total:        tot,
 		Daily:        []DayStat{},
 		Hourly:       []HourStat{},
 		Models:       []Breakdown{},

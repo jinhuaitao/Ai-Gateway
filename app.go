@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -27,6 +28,13 @@ type App struct {
 	limiter  *rateLimiter
 	started  time.Time
 	static   fs.FS
+
+	chCache  atomic.Pointer[[]*Channel]
+	chOKMu   sync.Map // channelID -> int64 (last OK DB write ms)
+	tokMu    sync.RWMutex
+	tokCache map[string]*Token
+	logCh    chan *LogEntry
+	logDone  chan struct{}
 }
 
 func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
@@ -101,13 +109,21 @@ func NewApp(dataDir string, debug bool) (*App, error) {
 		limiter:  newRateLimiter(),
 		started:  time.Now(),
 		static:   staticFS(),
+		tokCache: map[string]*Token{},
+		logCh:    make(chan *LogEntry, 4096),
+		logDone:  make(chan struct{}),
 	}
 	a.loadSettings()
 	a.rebuildClient()
+	go a.logWriterLoop()
 	return a, nil
 }
 
 func (a *App) Close() {
+	if a.logCh != nil {
+		close(a.logCh)
+		<-a.logDone
+	}
 	if a.db != nil {
 		a.db.Close()
 	}
@@ -160,6 +176,7 @@ func (a *App) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/channels/{id}/toggle", a.authed(a.handleToggleChannel))
 	mux.HandleFunc("POST /api/admin/channels/test-all", a.authed(a.handleTestAllChannels))
 	mux.HandleFunc("POST /api/admin/channels/probe", a.authed(a.handleProbeChannel))
+	mux.HandleFunc("POST /api/admin/route-test", a.authed(a.handleRouteTest))
 	mux.HandleFunc("POST /api/admin/channel-models", a.authed(a.handleUpstreamModels))
 	mux.HandleFunc("GET /api/admin/tokens", a.authed(a.handleListTokens))
 	mux.HandleFunc("POST /api/admin/tokens", a.authed(a.handleCreateToken))
@@ -222,7 +239,25 @@ func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/x-icon")
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
+	if len(data) >= 512 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") &&
+		(strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".css") || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".svg")) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		gz := gzipPool.Get().(*gzip.Writer)
+		gz.Reset(w)
+		_, _ = gz.Write(data)
+		_ = gz.Close()
+		gzipPool.Put(gz)
+		return
+	}
 	w.Write(data)
+}
+
+var gzipPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		return w
+	},
 }
 
 // ---------- 通用中间件 ----------

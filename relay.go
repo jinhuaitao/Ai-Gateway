@@ -336,7 +336,7 @@ func (a *App) checkToken(t *Token, model string) (string, int) {
 // ---------- 模型列表 ----------
 
 func (a *App) serveModels(w http.ResponseWriter, r *http.Request, rc *relayCtx) {
-	channels, _ := a.ListChannels(true)
+	channels, _ := a.cachedEnabledChannels()
 	seen := map[string]bool{}
 	type m struct {
 		ID      string `json:"id"`
@@ -406,6 +406,9 @@ func matchModelList(list, model string) bool {
 
 // mappingKeys 返回模型映射里配置的「对外模型名」
 func mappingKeys(ch *Channel) []string {
+	if ch.parsedMapKeys != nil {
+		return ch.parsedMapKeys
+	}
 	if ch.ModelMapping == "" {
 		return nil
 	}
@@ -442,7 +445,16 @@ func channelSupportsModel(ch *Channel, model string) bool {
 }
 
 func mapModel(ch *Channel, model string) string {
-	if ch.ModelMapping == "" || model == "" {
+	if model == "" {
+		return model
+	}
+	if ch.parsedMap != nil {
+		if v, ok := ch.parsedMap[model]; ok && v != "" {
+			return v
+		}
+		return model
+	}
+	if ch.ModelMapping == "" {
 		return model
 	}
 	var m map[string]string
@@ -469,7 +481,7 @@ func channelSupportsPath(ch *Channel, path string) bool {
 
 // candidates 返回按优先级/权重排好序的候选渠道
 func (a *App) candidates(model, path string) []*Channel {
-	list, err := a.ListChannels(true)
+	list, err := a.cachedEnabledChannels()
 	if err != nil {
 		return nil
 	}
@@ -558,7 +570,10 @@ func isKeyError(status int) bool {
 
 // forward 在单个渠道上转发；渠道配了多个 Key 时按轮询顺序逐个尝试
 func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, body []byte, obj map[string]any, isJSON bool) (handled, retryable bool, errMsg string) {
-	keys := splitKeys(ch.APIKey)
+	keys := ch.parsedKeys
+	if keys == nil {
+		keys = splitKeys(ch.APIKey)
+	}
 	if len(keys) == 0 {
 		keys = []string{""}
 	}
@@ -801,7 +816,8 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 	}
 
 	flusher, _ := w.(http.Flusher)
-	reader := bufio.NewReaderSize(resp.Body, 64*1024)
+	reader := getBufReader(resp.Body)
+	defer putBufReader(reader)
 	var content strings.Builder
 	// 延迟写响应头：拿到上游第一个数据块才真正开始向客户端输出。
 	// 这样首字节前上游挂断/超时仍可切换渠道重试，而不是给用户返回空的 200。
@@ -1093,6 +1109,23 @@ func contextWithTimeout(sec int) (context.Context, context.CancelFunc) {
 		sec = 300
 	}
 	return context.WithTimeout(context.Background(), time.Duration(sec)*time.Second)
+}
+
+var bufReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(nil, 64*1024)
+	},
+}
+
+func getBufReader(r io.Reader) *bufio.Reader {
+	br := bufReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br
+}
+
+func putBufReader(br *bufio.Reader) {
+	br.Reset(nil)
+	bufReaderPool.Put(br)
 }
 
 // joinURL 拼接上游地址，自动避免 /v1/v1 重复

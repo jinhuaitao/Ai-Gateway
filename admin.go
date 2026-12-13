@@ -488,6 +488,50 @@ func (a *App) fetchUpstreamModels(c *Channel) ([]string, error) {
 	return out, nil
 }
 
+
+// handleRouteTest 模拟指定模型与路径在当前渠道配置下的路由命中顺序
+func (a *App) handleRouteTest(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Model string `json:"model"`
+		Path  string `json:"path"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		apiErr(w, 400, "请求格式错误")
+		return
+	}
+	model := strings.TrimSpace(req.Model)
+	path := defaultStr(strings.TrimSpace(req.Path), "/v1/chat/completions")
+	if model == "" {
+		apiErr(w, 400, "请填写要测试的模型名")
+		return
+	}
+	list := a.candidates(model, path)
+	type routeItem struct {
+		ID          int64  `json:"id"`
+		Name        string `json:"name"`
+		Type        string `json:"type"`
+		Priority    int    `json:"priority"`
+		Weight      int    `json:"weight"`
+		MappedModel string `json:"mapped_model"`
+		KeyCount    int    `json:"key_count"`
+		LastError   string `json:"last_error"`
+	}
+	out := make([]routeItem, 0, len(list))
+	for _, ch := range list {
+		out = append(out, routeItem{
+			ID:          ch.ID,
+			Name:        ch.Name,
+			Type:        ch.Type,
+			Priority:    ch.Priority,
+			Weight:      ch.Weight,
+			MappedModel: mapModel(ch, model),
+			KeyCount:    len(splitKeys(ch.APIKey)),
+			LastError:   ch.LastError,
+		})
+	}
+	writeJSON(w, 200, map[string]any{"model": model, "path": path, "items": out})
+}
+
 // handleProbeChannel 供前端在未保存渠道时测试连通性
 func (a *App) handleProbeChannel(w http.ResponseWriter, r *http.Request) {
 	var req channelReq
