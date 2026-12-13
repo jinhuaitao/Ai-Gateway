@@ -29,16 +29,22 @@ type App struct {
 	static   fs.FS
 }
 
-func newHTTPClient(proxy string) *http.Client {
+func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
+	if headerTimeout <= 0 {
+		headerTimeout = 60 * time.Second
+	}
 	tr := &http.Transport{
-		MaxIdleConns:          200,
-		MaxIdleConnsPerHost:   50,
+		MaxIdleConns:          500,
+		MaxIdleConnsPerHost:   200,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		ForceAttemptHTTP2:     true,
+		// 响应头超时：上游连上却迟迟不发头时尽快失败，触发切渠道重试。
+		// 只约束「等响应头」阶段，不影响流式正文的长时间传输。
+		ResponseHeaderTimeout: headerTimeout,
 		DialContext: (&net.Dialer{
-			Timeout:   15 * time.Second,
+			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
 	}
@@ -61,7 +67,22 @@ func (a *App) httpc() *http.Client {
 }
 
 func (a *App) rebuildClient() {
-	a.client.Store(newHTTPClient(strings.TrimSpace(a.Setting("proxy_url"))))
+	headerSec := clampInt(a.SettingInt("header_timeout", 60), 5, 300)
+	// 首字节超时不应超过整体请求超时，避免两者语义冲突
+	if req := a.SettingInt("request_timeout", 300); req > 0 && headerSec > req {
+		headerSec = req
+	}
+	a.client.Store(newHTTPClient(strings.TrimSpace(a.Setting("proxy_url")), time.Duration(headerSec)*time.Second))
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 func NewApp(dataDir string, debug bool) (*App, error) {

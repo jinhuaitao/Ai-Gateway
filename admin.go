@@ -787,6 +787,7 @@ var editableSettings = map[string]bool{
 	"site_name":          true,
 	"max_retries":        true,
 	"request_timeout":    true,
+	"header_timeout":     true,
 	"log_retention_days": true,
 	"allow_admin_relay":  true,
 	"session_ttl_hours":  true,
@@ -822,6 +823,12 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 				apiErr(w, 400, "请求超时需为 5-3600 秒")
 				return
 			}
+		case "header_timeout":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 5 || n > 300 {
+				apiErr(w, 400, "首字超时需为 5-300 秒")
+				return
+			}
 		case "log_retention_days":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 || n > 3650 {
@@ -844,7 +851,7 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, 500, "保存失败")
 			return
 		}
-		if k == "proxy_url" {
+		if k == "proxy_url" || k == "header_timeout" || k == "request_timeout" {
 			a.rebuildClient()
 		}
 	}

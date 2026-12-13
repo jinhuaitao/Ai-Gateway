@@ -97,7 +97,10 @@ func openDB(dir string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1) // SQLite 单写者，串行化最稳
+	// WAL 模式支持「多读并发、单写串行」：放开读连接可显著提升并发查询吞吐
+	// （渠道/令牌查找、统计等），写操作由 busy_timeout 自动排队等待，无需锁死为 1。
+	db.SetMaxOpenConns(16)
+	db.SetMaxIdleConns(16)
 	db.SetConnMaxLifetime(0)
 	if err := db.Ping(); err != nil {
 		return nil, err
@@ -224,6 +227,7 @@ var defaultSettings = map[string]string{
 	"site_name":           "AI Gateway",
 	"max_retries":         "2",
 	"request_timeout":     "300",
+	"header_timeout":      "60",
 	"log_retention_days":  "30",
 	"allow_admin_relay":   "1",
 	"default_max_tokens":  "4096",

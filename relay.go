@@ -240,6 +240,18 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 		attempts++
 		rc.channel = ch
 		rc.upstreamModel = mapModel(ch, rc.model)
+		// 清除上一次失败尝试残留的状态：上游可能用 text/event-stream 头把
+		// rc.stream 置为 true，若不在重试前复位，后续正常的 JSON 响应会被误当流式处理。
+		rc.firstByte = 0
+		rc.promptTokens = 0
+		rc.completionTokens = 0
+		rc.totalTokens = 0
+		rc.usageFromUpstream = false
+		rc.errMsg = ""
+		rc.stream = false
+		if obj != nil {
+			rc.stream, _ = obj["stream"].(bool)
+		}
 
 		handled, retryable, emsg := a.forward(w, r, rc, ch, body, obj, isJSON)
 		if handled {
@@ -673,19 +685,26 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	}
 	defer resp.Body.Close()
 
-	// 上游拒绝 stream_options 时降级重试一次
+	// 上游拒绝 stream_options 时降级重试一次（去掉该参数）
 	if resp.StatusCode == 400 && useStreamUsage {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		if strings.Contains(strings.ToLower(string(b)), "stream_options") {
-			resp.Body.Close()
+			resp.Body.Close() // 关闭第一次响应，稍后统一 defer 新响应
 			req2, err2 := buildReq(false)
-			if err2 == nil {
-				if resp2, err3 := a.httpc().Do(req2); err3 == nil {
-					resp = resp2
-					defer resp.Body.Close()
-					useStreamUsage = false
-				}
+			if err2 != nil {
+				return false, true, "降级重试构造请求失败: " + err2.Error(), 0
 			}
+			resp2, err3 := a.httpc().Do(req2)
+			if err3 != nil {
+				// 降级请求本身失败，交给上层切换渠道重试
+				if ctx.Err() != nil {
+					return false, true, "降级重试超时", 0
+				}
+				return false, true, "降级重试连接失败: " + err3.Error(), 0
+			}
+			resp = resp2
+			defer resp.Body.Close()
+			useStreamUsage = false
 		} else {
 			// 不是 stream_options 的问题，按普通错误处理
 			return a.writeUpstreamError(w, rc, ch, resp.StatusCode, b)
@@ -780,15 +799,21 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 	if rc.channel != nil {
 		h.Set("X-Gateway-Channel", rc.channel.Name)
 	}
-	w.WriteHeader(200)
 
 	flusher, _ := w.(http.Flusher)
 	reader := bufio.NewReaderSize(resp.Body, 64*1024)
 	var content strings.Builder
+	// 延迟写响应头：拿到上游第一个数据块才真正开始向客户端输出。
+	// 这样首字节前上游挂断/超时仍可切换渠道重试，而不是给用户返回空的 200。
+	started := false
 
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			if !started {
+				w.WriteHeader(200)
+				started = true
+			}
 			if rc.firstByte == 0 {
 				rc.firstByte = time.Since(rc.start).Milliseconds()
 			}
@@ -812,10 +837,18 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 			if err == io.EOF {
 				break
 			}
+			// 尚未向客户端写出任何数据：响应头未提交，交给上层切渠道重试
+			if !started {
+				return false, true, "上游流中断: " + err.Error()
+			}
 			rc.status = 502
 			rc.errMsg = "上游流中断: " + err.Error()
 			return true, false, ""
 		}
+	}
+	if !started {
+		// 上游返回空流，视为可重试失败
+		return false, true, "上游返回空流"
 	}
 	rc.status = 200
 	if !rc.usageFromUpstream || rc.totalTokens == 0 {

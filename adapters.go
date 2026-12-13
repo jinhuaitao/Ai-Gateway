@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -317,14 +318,16 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	if rc.channel != nil {
 		h.Set("X-Gateway-Channel", rc.channel.Name)
 	}
-	w.WriteHeader(200)
 	flusher, _ := w.(http.Flusher)
 
 	id := "chatcmpl-" + randomHex(12)
 	created := time.Now().Unix()
 	model := rc.model
+	// 与 streamPassthrough 一致：拿到上游首个有效事件才提交 200，
+	// 首字节前失败仍可切换渠道重试。
+	started := false
 
-	send := func(delta map[string]any, finish any, usage map[string]any) {
+	writeChunk := func(delta map[string]any, finish any, usage map[string]any) {
 		chunk := map[string]any{
 			"id":      id,
 			"object":  "chat.completion.chunk",
@@ -348,12 +351,21 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 			rc.firstByte = time.Since(rc.start).Milliseconds()
 		}
 	}
-
-	send(map[string]any{"role": "assistant", "content": ""}, nil, nil)
+	// 首个真实数据帧到达才提交响应头，并补发 OpenAI 标准的 role 首帧。
+	// 在此之前上游失败可切换渠道重试，不会给用户留下空的 200。
+	send := func(delta map[string]any, finish any, usage map[string]any) {
+		if !started {
+			w.WriteHeader(200)
+			started = true
+			writeChunk(map[string]any{"role": "assistant", "content": ""}, nil, nil)
+		}
+		writeChunk(delta, finish, usage)
+	}
 
 	reader := bufio.NewReaderSize(resp.Body, 64*1024)
 	var content strings.Builder
 	finishReason := "stop"
+	streamErr := ""
 
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -399,16 +411,34 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 								rc.completionTokens = ev.Usage.OutputTokens
 							}
 						case "error":
-							rc.status = 502
-							rc.errMsg = shortBody(payload)
+							streamErr = shortBody(payload)
+							rc.errMsg = streamErr
 						}
 					}
 				}
 			}
 		}
 		if err != nil {
-			break
+			if err == io.EOF {
+				break
+			}
+			if !started {
+				return false, true, "上游流中断: " + err.Error()
+			}
+			rc.status = 502
+			return true, false, ""
 		}
+	}
+	if !started {
+		// 上游返回空流或在首个数据帧前报错：可切换渠道重试
+		if streamErr != "" {
+			return false, true, streamErr
+		}
+		return false, true, "上游返回空流"
+	}
+	if streamErr != "" {
+		// 已向客户端输出过内容，无法回退，只能标记本次为失败
+		rc.status = 502
 	}
 
 	if rc.completionTokens == 0 {
