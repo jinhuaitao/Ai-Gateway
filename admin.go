@@ -619,8 +619,8 @@ func firstModel(c *Channel) string {
 
 func shortBody(b []byte) string {
 	s := strings.TrimSpace(string(b))
-	if len(s) > 300 {
-		s = s[:300] + "..."
+	if len([]rune(s)) > 300 {
+		return truncate(s, 300) + "..."
 	}
 	return s
 }

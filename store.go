@@ -444,9 +444,7 @@ func (a *App) DeleteChannel(id int64) error {
 }
 
 func (a *App) MarkChannelError(id int64, msg string) {
-	if len(msg) > 500 {
-		msg = msg[:500]
-	}
+	msg = truncate(msg, 500)
 	a.db.Exec(`UPDATE channels SET last_error=?, last_used_at=? WHERE id=?`, msg, nowMs(), id)
 }
 

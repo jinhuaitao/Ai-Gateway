@@ -726,7 +726,7 @@ function enterApp(user) {
     ${g.items.map(it => `<div class="nav-item" data-page="${it.key}" title="${it.label}">${icon(it.icon)}<span>${it.label}</span></div>`).join('')}
   `).join('');
 
-  $$('.nav-item').forEach(el => { el.onclick = () => go(el.dataset.page); });
+  $$('.nav-item').forEach(el => { el.onclick = () => go(el.dataset.page, true); });
   $('#theme-btn').innerHTML = icon(currentTheme() === 'dark' ? 'sun' : 'moon');
   $('#theme-btn').onclick = toggleTheme;
   $('#logout').innerHTML = icon('logout');
@@ -738,13 +738,16 @@ function enterApp(user) {
   go(pageFromHash());
 }
 
-async function go(page) {
+async function go(page, push = false) {
   if (!VALID_PAGES.includes(page)) page = 'dashboard';
   S.page = page;
-  // 同步到地址栏，刷新后仍能停留在当前页面（replaceState 不新增历史记录）
+  // 同步到地址栏：真正切页用 pushState（支持前进/后退），原地刷新/筛选/翻页用 replaceState
   const target = '#/' + page;
   if (location.hash !== target) {
-    try { history.replaceState(null, '', target); } catch (e) { location.hash = '/' + page; }
+    try {
+      if (push) history.pushState({ page }, '', target);
+      else history.replaceState({ page }, '', target);
+    } catch (e) { location.hash = '/' + page; }
   }
   if (S.autoTimer) { clearInterval(S.autoTimer); S.autoTimer = null; }
   $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page === page));
@@ -765,6 +768,13 @@ async function go(page) {
     $('#view').innerHTML = `<div class="card card-pad" style="color:var(--err)">加载失败：${esc(e.message)}</div>`;
   }
 }
+
+// 浏览器前进/后退：仅在已进入控制台时响应，避免影响登录/初始化页
+window.addEventListener('popstate', () => {
+  if ($('#app').classList.contains('hidden')) return;
+  const page = pageFromHash();
+  if (page !== S.page) go(page);
+});
 
 function skeletonView() {
   return `<div class="kpi-grid">

@@ -920,6 +920,42 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 }
 @keyframes shimmer { 0% { background-position: 100% 50% } 100% { background-position: 0 50% } }
 
+/* ---------- 精细化润色 ---------- */
+/* 导航激活项左侧指示条 */
+.nav-item { position: relative; }
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 50%;
+  width: 3px; height: 16px;
+  border-radius: 0 3px 3px 0;
+  background: var(--brand);
+  transform: translateY(-50%);
+  box-shadow: 0 0 8px var(--brand-ring);
+}
+
+/* KPI 卡片：顶部品牌渐变细线 + 悬停上浮（静态生效，不随刷新重放） */
+.kpi::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--brand), var(--brand-2));
+  opacity: .55;
+  transition: opacity .18s;
+}
+.kpi { transition: transform .18s ease, box-shadow .18s ease, border-color .18s; }
+.kpi:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--line-strong); }
+.kpi:hover::before { opacity: 1; }
+
+/* 卡片悬停阴影增强 */
+.card { transition: box-shadow .18s ease; }
+.card:hover { box-shadow: var(--shadow-md); }
+
+/* 平滑滚动与文本选中态 */
+html { scroll-behavior: smooth; }
+::selection { background: var(--brand-ring); color: var(--ink); }
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -952,6 +988,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   .nav-item span { display: none; }
   .nav-item svg { width: 17px; height: 17px; }
   .nav-item.active span { display: inline; }
+  .nav-item.active::before { left: 50%; top: auto; bottom: 0; width: 16px; height: 2px; border-radius: 3px 3px 0 0; transform: translateX(-50%); }
   .side-bottom { border: none; padding: 0; margin: 0; flex-direction: row; align-items: center; gap: 0; }
   .side-actions { padding: 0; gap: 0; }
   .side-actions .icon-btn { width: 30px; height: 30px; }
