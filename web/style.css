@@ -1194,3 +1194,155 @@ html[data-theme="dark"] .type-tag.anthropic { color: #fbbf24; }
 @media (max-width: 760px) {
   .stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* =========================================================
+   16. 全局快捷命令面板 / 密码切换 / 键值对编辑器 / 细节优化
+   ========================================================= */
+.cmd-trigger {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  margin: 4px 0 10px; padding: 7px 10px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--muted);
+  font-size: 12.5px; font-family: inherit; cursor: pointer; transition: all .14s;
+}
+.cmd-trigger:hover { border-color: var(--line-strong); color: var(--ink); background: var(--surface); }
+.cmd-trigger svg { width: 14px; height: 14px; flex: none; opacity: .75; }
+.cmd-trigger span { flex: 1; text-align: left; }
+.cmd-trigger kbd {
+  font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; font-weight: 600;
+  padding: 1px 5px; border-radius: 5px; background: var(--surface-3);
+  border: 1px solid var(--line); color: var(--muted);
+}
+
+.cmd-overlay {
+  position: fixed; inset: 0; z-index: 90;
+  background: rgba(10, 12, 20, .48); backdrop-filter: blur(4px);
+  display: flex; align-items: flex-start; justify-content: center; padding: 11vh 16px 24px;
+}
+.cmd-box {
+  width: 100%; max-width: 540px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .26); overflow: hidden;
+  animation: cmdIn .14s ease-out;
+}
+@keyframes cmdIn { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
+.cmd-input-row {
+  display: flex; align-items: center; gap: 10px; padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+}
+.cmd-input-row svg { width: 17px; height: 17px; color: var(--muted); flex: none; }
+.cmd-input-row input {
+  flex: 1; border: none; outline: none; background: transparent;
+  color: var(--ink); font-size: 14px; font-family: inherit;
+}
+.cmd-input-row kbd {
+  font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+  padding: 2px 6px; border-radius: 5px; background: var(--surface-3);
+  border: 1px solid var(--line); color: var(--muted);
+}
+.cmd-list { max-height: 360px; overflow-y: auto; padding: 6px; }
+.cmd-group {
+  padding: 6px 10px 4px; font-size: 11px; font-weight: 600;
+  color: var(--muted); letter-spacing: .03em;
+}
+.cmd-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 8px 10px; border-radius: 8px; border: none; background: transparent;
+  color: var(--ink); font-size: 13px; font-family: inherit; cursor: pointer;
+}
+.cmd-item svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.cmd-item .cmd-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-item .cmd-sub { font-size: 11.5px; color: var(--muted); flex: none; }
+.cmd-item:hover, .cmd-item.active { background: var(--brand-soft); color: var(--brand-ink); }
+.cmd-item:hover svg, .cmd-item.active svg { color: var(--brand-ink); }
+.cmd-empty { padding: 28px 16px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* 密码显隐切换 */
+.pw-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+.pw-wrap input { width: 100%; padding-right: 36px !important; }
+.pw-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 28px; height: 28px; border: none; background: transparent; color: var(--muted);
+  border-radius: 6px; display: grid; place-items: center; cursor: pointer; padding: 0;
+}
+.pw-toggle:hover { color: var(--ink); background: var(--surface-3); }
+.pw-toggle svg { width: 15px; height: 15px; }
+
+/* 额外请求头键值对编辑器 */
+.eh-rows { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
+.eh-row { display: grid; grid-template-columns: 1fr 1.3fr 30px; gap: 7px; align-items: center; }
+.eh-row input { font-family: ui-monospace, Menlo, monospace; font-size: 12.2px; }
+
+/* 渠道健康可点击 */
+.health-item.clickable { cursor: pointer; border-radius: 8px; transition: background .12s; }
+.health-item.clickable:hover { background: var(--surface-2); }
+
+/* 调试台输入计数 */
+.pg-counter { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 分页栏每页条数 */
+.pager-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pager-size {
+  height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--ink-2); font-size: 12px; font-family: inherit;
+}
+
+/* =========================================================
+   17. 页面美化与交互增强（动画、摘要联动、批量操作、移动端适配）
+   ========================================================= */
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+.view > * { animation: viewIn .18s ease-out; }
+
+.stat-mini.clickable {
+  cursor: pointer; user-select: none;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease, background .15s ease;
+}
+.stat-mini.clickable:hover {
+  transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--line-strong);
+}
+.stat-mini.clickable.active {
+  border-color: var(--brand); background: var(--brand-soft);
+  box-shadow: 0 0 0 3px var(--brand-ring);
+}
+.stat-mini.ok.clickable.active { border-color: var(--ok); background: var(--ok-soft); box-shadow: 0 0 0 3px rgba(13, 122, 82, .12); }
+.stat-mini.warn.clickable.active { border-color: var(--warn); background: var(--warn-soft); box-shadow: 0 0 0 3px rgba(163, 96, 10, .12); }
+.stat-mini.err.clickable.active { border-color: var(--err); background: var(--err-soft); box-shadow: 0 0 0 3px rgba(180, 35, 24, .12); }
+
+.bulk-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 9px 16px; background: var(--brand-soft);
+  border-bottom: 1px solid var(--line); font-size: 12.6px; color: var(--brand-ink);
+  animation: viewIn .14s ease-out;
+}
+.bulk-bar b { font-weight: 650; }
+.bulk-bar .spacer { flex: 1; }
+
+.chk {
+  width: 15px; height: 15px; accent-color: var(--brand); cursor: pointer;
+  vertical-align: middle; margin: 0;
+}
+
+.badge.ok.dot::before {
+  box-shadow: 0 0 0 3px rgba(13, 122, 82, .16);
+}
+html[data-theme="dark"] .badge.ok.dot::before {
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, .18);
+}
+
+@media (max-width: 760px) {
+  .cmd-trigger {
+    width: auto; margin: 0; padding: 0; width: 30px; height: 30px;
+    justify-content: center; flex: none; border-radius: 8px;
+  }
+  .cmd-trigger span, .cmd-trigger kbd { display: none; }
+}
+
+.legend-item.clickable, .bar-row.clickable {
+  cursor: pointer; border-radius: 7px; padding: 3px 6px; margin: -3px -6px;
+  transition: background .12s;
+}
+.legend-item.clickable:hover, .bar-row.clickable:hover {
+  background: var(--surface-2);
+}

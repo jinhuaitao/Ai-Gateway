@@ -335,38 +335,6 @@ function confirmDialog(title, text, okText, onOk) {
     body: `<p style="color:var(--ink-2);font-size:13.2px;line-height:1.75">${text}</p>`,
     footer: `<button class="btn" data-cancel>取消</button><button class="btn btn-danger" data-ok>${esc(okText)}</button>`,
     onMount(el, close) {
-      $('#ch-probe', el).onclick = async () => {
-        const g = n => el.querySelector(`[name=${n}]`);
-        const btn = $('#ch-probe', el);
-        const resBox = $('#ch-probe-res', el);
-        const baseURL = g('base_url').value.trim();
-        if (!baseURL) return toast('请先填写接口地址', 'err');
-        const old = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = `${icon('refresh')}测试中...`;
-        resBox.innerHTML = '';
-        try {
-          const r = await api('/api/admin/channels/probe', {
-            method: 'POST',
-            body: {
-              type: g('type').value,
-              base_url: baseURL,
-              api_key: g('api_key').value.trim(),
-              api_version: g('api_version').value.trim(),
-              models: g('models').value.trim(),
-              extra_headers: g('extra_headers').value.trim(),
-            },
-          });
-          resBox.innerHTML = r.ok
-            ? `<div class="probe-res ok">${icon('check')}<span>连接正常 · ${r.latency_ms}ms · ${esc(r.message)}</span></div>`
-            : `<div class="probe-res err">${icon('alert')}<span>连接失败 (${r.latency_ms}ms)：${esc(r.message)}</span></div>`;
-        } catch (e) {
-          resBox.innerHTML = `<div class="probe-res err">${icon('alert')}<span>${esc(e.message)}</span></div>`;
-        } finally {
-          btn.disabled = false;
-          btn.innerHTML = old;
-        }
-      };
       $('[data-cancel]', el).onclick = close;
       $('[data-ok]', el).onclick = async () => {
         const btn = $('[data-ok]', el);
@@ -375,6 +343,175 @@ function confirmDialog(title, text, okText, onOk) {
       };
     },
   });
+}
+
+
+function initPasswordToggles(root = document) {
+  root.querySelectorAll('input[type="password"]').forEach(inp => {
+    if (inp.closest('.pw-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'pw-wrap';
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-toggle';
+    btn.setAttribute('aria-label', '显示密码');
+    btn.innerHTML = icon('eye');
+    btn.onclick = () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.innerHTML = icon(show ? 'eyeOff' : 'eye');
+      btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+function openCommandPalette() {
+  const root = $('#cmd-root');
+  if (!root || $('#app').classList.contains('hidden')) return;
+  if (root.innerHTML) { root.innerHTML = ''; return; }
+
+  const items = [
+    ...NAV.flatMap(g => g.items.map(it => ({
+      group: '页面导航',
+      icon: it.icon,
+      title: it.label,
+      sub: PAGE_META[it.key]?.[1] || '',
+      kw: `${it.label} ${it.key}`,
+      run: () => go(it.key, true),
+    }))),
+    {
+      group: '快捷操作',
+      icon: 'plus',
+      title: '新建上游渠道',
+      sub: '添加渠道',
+      kw: '新建 添加 渠道 channel',
+      run: async () => { await go('channels', true); channelModal(null); },
+    },
+    {
+      group: '快捷操作',
+      icon: 'key',
+      title: '新建调用令牌',
+      sub: '签发 Key',
+      kw: '新建 添加 令牌 token key',
+      run: async () => { await go('tokens', true); tokenModal(null); },
+    },
+    {
+      group: '快捷操作',
+      icon: 'zap',
+      title: '测试全部渠道连通性',
+      sub: '健康检查',
+      kw: '测试 渠道 连通性 test',
+      run: async () => { await go('channels', true); testAllChannels(); },
+    },
+    {
+      group: '快捷操作',
+      icon: currentTheme() === 'dark' ? 'sun' : 'moon',
+      title: currentTheme() === 'dark' ? '切换到浅色模式' : '切换到深色模式',
+      sub: '外观主题',
+      kw: '主题 深色 浅色 theme dark light',
+      run: () => toggleTheme(),
+    },
+    ...(S.channels || []).map(c => ({
+      group: '渠道（查看日志）',
+      icon: 'server',
+      title: c.name,
+      sub: CH_TYPES[c.type] || c.type,
+      kw: `${c.name} ${c.type} ${c.base_url}`,
+      run: () => { S.logs.channel_id = String(c.id); S.logs.page = 1; go('logs', true); },
+    })),
+    ...(S.tokens || []).map(t => ({
+      group: '令牌（查看日志）',
+      icon: 'key',
+      title: t.name,
+      sub: t.enabled ? '正常' : '已禁用',
+      kw: `${t.name} token`,
+      run: () => { S.logs.token_id = String(t.id); S.logs.page = 1; go('logs', true); },
+    })),
+  ];
+
+  root.innerHTML = `
+    <div class="cmd-overlay">
+      <div class="cmd-box" role="dialog" aria-modal="true" aria-label="快捷命令">
+        <div class="cmd-input-row">
+          ${icon('search')}
+          <input id="cmd-input" placeholder="输入页面名称、操作、渠道或令牌..." autocomplete="off" spellcheck="false">
+          <kbd>ESC</kbd>
+        </div>
+        <div class="cmd-list" id="cmd-list"></div>
+      </div>
+    </div>`;
+
+  const overlay = root.firstElementChild;
+  const input = $('#cmd-input', overlay);
+  const listEl = $('#cmd-list', overlay);
+  let filtered = items;
+  let activeIdx = 0;
+
+  const close = () => {
+    root.innerHTML = '';
+    document.removeEventListener('keydown', onKey);
+  };
+
+  const runIdx = idx => {
+    const it = filtered[idx];
+    if (!it) return;
+    close();
+    it.run();
+  };
+
+  const renderList = () => {
+    const q = input.value.trim().toLowerCase();
+    filtered = q
+      ? items.filter(it => (it.title + ' ' + it.sub + ' ' + it.kw).toLowerCase().includes(q))
+      : items;
+    if (activeIdx >= filtered.length) activeIdx = Math.max(0, filtered.length - 1);
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="cmd-empty">没有匹配的命令或资源</div>`;
+      return;
+    }
+    let lastGroup = '';
+    let html = '';
+    filtered.forEach((it, i) => {
+      if (it.group !== lastGroup) {
+        lastGroup = it.group;
+        html += `<div class="cmd-group">${esc(it.group)}</div>`;
+      }
+      html += `<button type="button" class="cmd-item ${i === activeIdx ? 'active' : ''}" data-cidx="${i}">
+        ${icon(it.icon)}
+        <span class="cmd-title">${esc(it.title)}</span>
+        <span class="cmd-sub">${esc(it.sub)}</span>
+      </button>`;
+    });
+    listEl.innerHTML = html;
+    $$('.cmd-item', listEl).forEach(btn => {
+      btn.onclick = () => runIdx(Number(btn.dataset.cidx));
+    });
+    const activeEl = $('.cmd-item.active', listEl);
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+  };
+
+  const onKey = e => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (filtered.length) { activeIdx = (activeIdx + 1) % filtered.length; renderList(); }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (filtered.length) { activeIdx = (activeIdx - 1 + filtered.length) % filtered.length; renderList(); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      runIdx(activeIdx);
+    }
+  };
+
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  input.addEventListener('input', () => { activeIdx = 0; renderList(); });
+  document.addEventListener('keydown', onKey);
+  renderList();
+  input.focus();
 }
 
 function openDrawer({ title, body }) {
@@ -731,6 +868,7 @@ function showAuth(which) {
   $('#setup').classList.toggle('hidden', which !== 'setup');
   $('#login').classList.toggle('hidden', which !== 'login');
   $('#app').classList.add('hidden');
+  initPasswordToggles($('#' + which));
   if (which === 'login') $('#login-brand').textContent = S.site;
   const form = which === 'setup' ? $('#setup-form') : $('#login-form');
   if (form.dataset.bound) return;
@@ -853,6 +991,19 @@ function enterApp(user) {
     try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { }
     location.reload();
   };
+  if ($('#cmd-kbd') && !/Mac|iPhone|iPad/i.test(navigator.platform || '')) {
+    $('#cmd-kbd').textContent = 'Ctrl K';
+  }
+  if ($('#cmd-trigger')) $('#cmd-trigger').onclick = openCommandPalette;
+  if (!window.__cmdBound) {
+    window.__cmdBound = true;
+    document.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openCommandPalette();
+      }
+    });
+  }
 
   go(pageFromHash());
 }
@@ -949,13 +1100,13 @@ export OPENAI_API_KEY="sk-你的令牌"`;
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"你好"}]}'`;
 }
 
-function renderBarsCard(title, iconName, items, emptyText) {
+function renderBarsCard(title, iconName, items, emptyText, kind = '') {
   const max = Math.max(1, ...(items || []).map(x => Number(x.requests) || 0));
   return `<div class="card">
     <div class="card-head"><h3>${icon(iconName)}${title}</h3><span class="aside">近 7 天</span></div>
     ${items && items.length ? `<div class="bars">
       ${items.slice(0, 6).map((it, i) => `
-        <div class="bar-row">
+        <div class="bar-row ${kind ? 'clickable' : ''}" ${kind ? `data-dash-${kind}="${esc(it.name)}" title="点击查看相关日志"` : ''}>
           <div class="bar-label"><span class="bar-rank">${i + 1}</span><span class="name" title="${esc(it.name)}">${esc(it.name)}</span></div>
           <span class="val">${fmtNum(it.requests)} 次 · ${fmtNum(it.tokens)} tok</span>
           <div class="bar-track"><i style="width:${Math.max(4, (it.requests / max) * 100).toFixed(1)}%"></i></div>
@@ -1082,7 +1233,7 @@ async function renderDashboard(silent = false) {
           ${st.health.slice(0, 6).map(h => {
             const errRate = h.requests ? (h.errors / h.requests) * 100 : 0;
             const cls = !h.enabled ? 'off' : (h.last_error || errRate > 50 ? 'err' : '');
-            return `<div class="health-item">
+            return `<div class="health-item clickable" data-health-ch="${h.id}" title="点击查看该渠道日志">
               <i class="health-dot ${cls}"></i>
               <div class="health-name">${esc(h.name)}<small>${esc(CH_TYPES[h.type] || h.type)} · ${ago(h.last_used_at)}</small></div>
               <div class="health-meta"><b>${fmtNum(h.requests)}</b>${h.errors ? `<span style="color:var(--err)">${h.errors} 失败</span>` : '近 7 天'}</div>
@@ -1099,7 +1250,7 @@ async function renderDashboard(silent = false) {
           <div class="donut-wrap">
             ${donutChart(st.models, st.models.reduce((a, b) => a + b.requests, 0))}
             <div class="legend">
-              ${st.models.slice(0, 6).map((m, i) => `<div class="legend-item">
+              ${st.models.slice(0, 6).map((m, i) => `<div class="legend-item clickable" data-dash-model="${esc(m.name)}" title="点击查看该模型日志">
                 <i style="background:${CH_COLORS[i % CH_COLORS.length]}"></i>
                 <span class="name" title="${esc(m.name)}">${esc(m.name)}</span>
                 <span class="val">${fmtNum(m.requests)}</span>
@@ -1127,8 +1278,8 @@ async function renderDashboard(silent = false) {
     </div>
 
     <div class="grid grid-even mt">
-      ${renderBarsCard('渠道用量排行', 'layers', st.channels, '近 7 天暂无渠道调用')}
-      ${renderBarsCard('令牌用量排行', 'key', st.tokens, '近 7 天暂无令牌调用')}
+      ${renderBarsCard('渠道用量排行', 'layers', st.channels, '近 7 天暂无渠道调用', 'chname')}
+      ${renderBarsCard('令牌用量排行', 'key', st.tokens, '近 7 天暂无令牌调用', 'tkname')}
     </div>
 
     <div class="card mt">
@@ -1173,6 +1324,36 @@ async function renderDashboard(silent = false) {
     el.onclick = () => {
       const item = (S.stats.recent_errors || []).find(x => String(x.id) === el.dataset.log);
       if (item) openLogDrawer(item);
+    };
+  });
+  $$('[data-health-ch]').forEach(el => {
+    el.onclick = () => {
+      S.logs.channel_id = String(el.dataset.healthCh);
+      S.logs.page = 1;
+      go('logs', true);
+    };
+  });
+  $$('[data-dash-model]').forEach(el => {
+    el.onclick = () => {
+      S.logs.model = el.dataset.dashModel;
+      S.logs.page = 1;
+      go('logs', true);
+    };
+  });
+  $$('[data-dash-chname]').forEach(el => {
+    el.onclick = () => {
+      const ch = (S.stats.health || []).find(x => x.name === el.dataset.dashChname);
+      if (ch) S.logs.channel_id = String(ch.id);
+      else S.logs.q = el.dataset.dashChname;
+      S.logs.page = 1;
+      go('logs', true);
+    };
+  });
+  $$('[data-dash-tkname]').forEach(el => {
+    el.onclick = () => {
+      S.logs.q = el.dataset.dashTkname;
+      S.logs.page = 1;
+      go('logs', true);
     };
   });
 }
@@ -1224,8 +1405,10 @@ async function renderChannels() {
   ((S.stats && S.stats.health) || []).forEach(h => { healthMap[h.id] = h; });
 
   $('#topbar-actions').innerHTML = `
+    <button class="btn btn-sm" id="route-test">${icon('activity')}路由模拟</button>
     <button class="btn btn-sm" id="test-all">${icon('zap')}全部检测</button>
     <button class="btn btn-primary btn-sm" id="add-channel">${icon('plus')}添加渠道</button>`;
+  $('#route-test').onclick = openRouteTestModal;
   $('#test-all').onclick = testAllChannels;
   $('#add-channel').onclick = () => channelModal(null);
 
@@ -1246,10 +1429,10 @@ async function renderChannels() {
 
   $('#view').innerHTML = `
     <div class="stat-strip">
-      <div class="stat-mini"><span>总渠道</span><b>${S.channels.length}</b></div>
-      <div class="stat-mini ok"><span>正常在线</span><b>${chOk}</b></div>
-      <div class="stat-mini err"><span>异常告警</span><b>${chErr}</b></div>
-      <div class="stat-mini"><span>已停用</span><b>${chOff}</b></div>
+      <div class="stat-mini clickable active" data-ch-stat=""><span>总渠道</span><b>${S.channels.length}</b></div>
+      <div class="stat-mini ok clickable" data-ch-stat="on"><span>正常在线</span><b>${chOk}</b></div>
+      <div class="stat-mini err clickable" data-ch-stat="err"><span>异常告警</span><b>${chErr}</b></div>
+      <div class="stat-mini clickable" data-ch-stat="off"><span>已停用</span><b>${chOff}</b></div>
     </div>
     <div class="card">
       <div class="toolbar">
@@ -1267,9 +1450,18 @@ async function renderChannels() {
         <div class="spacer"></div>
         <span style="font-size:12.3px;color:var(--muted)">优先级高者优先，同级按权重分摊</span>
       </div>
+      <div class="bulk-bar hidden" id="ch-bulk">
+        <span>已选 <b id="ch-bulk-cnt">0</b> 个渠道</span>
+        <button class="btn btn-sm" id="ch-bulk-on">${icon('check')}批量启用</button>
+        <button class="btn btn-sm" id="ch-bulk-off">${icon('x')}批量停用</button>
+        <button class="btn btn-danger btn-sm" id="ch-bulk-del">${icon('trash')}批量删除</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost btn-sm" id="ch-bulk-clear">取消选择</button>
+      </div>
       <div class="table-wrap">
         <table class="table">
           <thead><tr>
+            <th style="width:36px"><input type="checkbox" class="chk" id="ch-all" title="全选"></th>
             <th style="width:44px">启用</th><th>渠道</th><th>接口地址</th><th>模型</th>
             <th>优先级 / 权重</th><th>近 7 天</th><th>状态</th><th class="th-right">操作</th>
           </tr></thead>
@@ -1278,32 +1470,92 @@ async function renderChannels() {
       </div>
     </div>`;
 
+  const selected = new Set();
+  const syncBulk = () => {
+    const chks = $$('.ch-chk');
+    const checked = chks.filter(c => c.checked).length;
+    $('#ch-all').checked = chks.length > 0 && checked === chks.length;
+    $('#ch-all').indeterminate = checked > 0 && checked < chks.length;
+    $('#ch-bulk-cnt').textContent = String(selected.size);
+    $('#ch-bulk').classList.toggle('hidden', selected.size === 0);
+  };
+  const bindBulkChecks = () => {
+    $$('.ch-chk').forEach(c => {
+      c.checked = selected.has(c.dataset.chid);
+      c.onchange = () => {
+        if (c.checked) selected.add(c.dataset.chid);
+        else selected.delete(c.dataset.chid);
+        syncBulk();
+      };
+    });
+    syncBulk();
+  };
+  $('#ch-all').onchange = e => {
+    const on = e.target.checked;
+    $$('.ch-chk').forEach(c => {
+      c.checked = on;
+      if (on) selected.add(c.dataset.chid);
+      else selected.delete(c.dataset.chid);
+    });
+    syncBulk();
+  };
+  $('#ch-bulk-clear').onclick = () => { selected.clear(); bindBulkChecks(); };
+  const bulkToggle = async enabled => {
+    const ids = Array.from(selected);
+    if (!ids.length) return;
+    await Promise.all(ids.map(id => api(`/api/admin/channels/${id}/toggle`, { method: 'POST', body: { enabled } })));
+    toast(enabled ? `已启用 ${ids.length} 个渠道` : `已停用 ${ids.length} 个渠道`, 'ok');
+    go('channels');
+  };
+  $('#ch-bulk-on').onclick = () => bulkToggle(true).catch(e => toast(e.message, 'err'));
+  $('#ch-bulk-off').onclick = () => bulkToggle(false).catch(e => toast(e.message, 'err'));
+  $('#ch-bulk-del').onclick = () => {
+    const ids = Array.from(selected);
+    if (!ids.length) return;
+    confirmDialog('批量删除渠道', `确定删除选中的 <b>${ids.length}</b> 个渠道？此操作不可撤销。`, '确认删除', async () => {
+      await Promise.all(ids.map(id => api(`/api/admin/channels/${id}`, { method: 'DELETE' })));
+      toast(`已删除 ${ids.length} 个渠道`, 'ok');
+      go('channels');
+    });
+  };
+
   bindChannelRows();
+  bindBulkChecks();
   const filter = () => {
     const q = $('#ch-q').value.trim().toLowerCase();
     const type = $('#ch-type').value;
     const status = $('#ch-status').value;
+    $$('[data-ch-stat]').forEach(el => el.classList.toggle('active', el.dataset.chStat === status));
     const list = S.channels.filter(ch => {
       if (type && ch.type !== type) return false;
-      if (status === 'on' && !ch.enabled) return false;
+      if (status === 'on' && (!ch.enabled || ch.last_error)) return false;
       if (status === 'off' && ch.enabled) return false;
-      if (status === 'err' && !ch.last_error) return false;
+      if (status === 'err' && (!ch.enabled || !ch.last_error)) return false;
       if (q && !(`${ch.name} ${ch.base_url} ${ch.models}`.toLowerCase().includes(q))) return false;
       return true;
     });
     $('#ch-body').innerHTML = channelsRows(list, healthMap);
     bindChannelRows();
+    bindBulkChecks();
   };
   $('#ch-q').oninput = filter;
   $('#ch-type').onchange = filter;
   $('#ch-status').onchange = filter;
+  $$('[data-ch-stat]').forEach(el => {
+    el.onclick = () => {
+      const next = el.dataset.chStat;
+      $('#ch-status').value = $('#ch-status').value === next && next !== '' ? '' : next;
+      filter();
+    };
+  });
 }
 
 function channelsRows(list, healthMap) {
-  if (!list.length) return `<tr><td colspan="8"><div class="empty-sm">没有匹配的渠道</div></td></tr>`;
+  if (!list.length) return `<tr><td colspan="9"><div class="empty-sm">没有匹配的渠道</div></td></tr>`;
   return list.map(ch => {
     const h = healthMap[ch.id] || { requests: 0, errors: 0 };
     return `<tr>
+      <td><input type="checkbox" class="chk ch-chk" data-chid="${ch.id}" aria-label="选择 ${esc(ch.name)}"></td>
       <td><button class="switch" data-toggle="${ch.id}" aria-checked="${ch.enabled}" title="${ch.enabled ? '点击停用' : '点击启用'}"></button></td>
       <td>
         <div class="cell-title">${esc(ch.name)}</div>
@@ -1391,11 +1643,92 @@ async function testAllChannels() {
   }
 }
 
+
+function openRouteTestModal() {
+  const modelSet = new Set();
+  (S.channels || []).forEach(c => channelModels(c).forEach(m => { if (!m.includes('*')) modelSet.add(m); }));
+  const suggestions = Array.from(modelSet).slice(0, 12);
+  openModal({
+    title: '模型路由模拟',
+    wide: true,
+    body: `
+      <div class="form-row">
+        <label class="field"><span>请求模型名 *</span>
+          <input id="rt-model" placeholder="例如：gpt-4o、claude-3-5-sonnet-20241022" value="${esc(suggestions[0] || 'gpt-4o')}">
+        </label>
+        <label class="field"><span>接口路径</span>
+          <select id="rt-path">
+            <option value="/v1/chat/completions">/v1/chat/completions</option>
+            <option value="/v1/completions">/v1/completions</option>
+            <option value="/v1/embeddings">/v1/embeddings</option>
+          </select>
+        </label>
+      </div>
+      ${suggestions.length ? `<div class="preset-chips" style="margin:-4px 0 12px">${suggestions.map(m => `<button type="button" class="preset-chip" data-rt-m="${esc(m)}">${esc(m)}</button>`).join('')}</div>` : ''}
+      <div id="rt-result"><div class="empty-sm">点击「模拟路由」查看当前匹配的候选渠道顺序与映射结果</div></div>`,
+    footer: `<button class="btn" data-close-rt>关闭</button><button class="btn btn-primary" id="rt-run">${icon('play')}模拟路由</button>`,
+    onMount(el, close) {
+      $('[data-close-rt]', el).onclick = close;
+      const run = async () => {
+        const model = $('#rt-model', el).value.trim();
+        const path = $('#rt-path', el).value;
+        if (!model) return toast('请填写模型名', 'err');
+        const btn = $('#rt-run', el);
+        btn.disabled = true;
+        try {
+          const r = await api('/api/admin/route-test', { method: 'POST', body: { model, path } });
+          const items = r.items || [];
+          if (!items.length) {
+            $('#rt-result', el).innerHTML = `<div class="probe-res err">${icon('alert')}<span>没有启用且支持 <code>${esc(model)}</code> 的渠道</span></div>`;
+          } else {
+            $('#rt-result', el).innerHTML = `
+              <div class="callout" style="margin-bottom:10px">${icon('info')}<div>共命中 <b>${items.length}</b> 个候选渠道（按优先级降序 + 同级权重随机顺序排列）：</div></div>
+              <div class="table-wrap"><table class="table">
+                <thead><tr><th>顺序</th><th>渠道</th><th>优先级 / 权重</th><th>上游映射模型</th><th>Key 数</th><th>状态</th></tr></thead>
+                <tbody>${items.map((it, idx) => `<tr>
+                  <td class="num"><span class="bar-rank">${idx + 1}</span></td>
+                  <td><b>${esc(it.name)}</b> <span class="type-tag ${esc(it.type)}">${esc(CH_TYPES[it.type] || it.type)}</span></td>
+                  <td class="num">${it.priority} / ${it.weight}</td>
+                  <td class="mono">${esc(it.mapped_model)}${it.mapped_model !== model ? ' <span class="badge accent">已映射</span>' : ''}</td>
+                  <td class="num">${it.key_count || 1}</td>
+                  <td>${it.last_error ? `<span class="badge err" title="${esc(it.last_error)}">异常</span>` : '<span class="badge ok">正常</span>'}</td>
+                </tr>`).join('')}</tbody>
+              </table></div>`;
+          }
+        } catch (e) {
+          toast(e.message, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      };
+      $('#rt-run', el).onclick = run;
+      $('#rt-model', el).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+      $$('[data-rt-m]', el).forEach(b => {
+        b.onclick = () => { $('#rt-model', el).value = b.dataset.rtM; run(); };
+      });
+    },
+  });
+}
+
 function channelModal(ch, forceNew = false) {
   const isNew = !ch || forceNew;
   ch = ch || { name: '', type: 'openai', base_url: '', api_key: '', api_version: '', models: '', model_mapping: '', extra_headers: '', weight: 1, priority: 0, timeout: 0, enabled: true };
 
+  const CH_PRESETS = [
+    { label: 'OpenAI', name: 'OpenAI 官方', type: 'openai', url: 'https://api.openai.com/v1' },
+    { label: 'Anthropic', name: 'Anthropic Claude', type: 'anthropic', url: 'https://api.anthropic.com' },
+    { label: 'DeepSeek', name: 'DeepSeek', type: 'openai', url: 'https://api.deepseek.com/v1' },
+    { label: 'OpenRouter', name: 'OpenRouter', type: 'openai', url: 'https://openrouter.ai/api/v1' },
+    { label: 'Ollama 本地', name: 'Ollama 本地', type: 'openai', url: 'http://127.0.0.1:11434/v1' },
+  ];
+
   const body = `
+    <div class="field" style="margin-bottom:12px">
+      <span>服务商快速填充 <em class="opt">可选</em></span>
+      <div class="preset-chips">
+        ${CH_PRESETS.map((p, i) => `<button type="button" class="preset-chip" data-ch-preset="${i}">${esc(p.label)}</button>`).join('')}
+      </div>
+    </div>
     <div class="form-row">
       <label class="field"><span>渠道名称 *</span>
         <input name="name" value="${esc(ch.name)}" placeholder="例如：OpenAI 官方">
@@ -1443,9 +1776,12 @@ function channelModal(ch, forceNew = false) {
           <input name="models" value="${esc(ch.models)}" placeholder="gpt-4o,gpt-4o-mini 或 gpt-*">
           <em class="hint">映射左侧的名字会自动算作支持。留空时：配了映射就只接受映射里的名字，没配映射则接受全部模型。需要 <code>gpt-*</code> 通配时才用得上这里。</em>
         </label>
-        <label class="field" style="margin-bottom:2px"><span>额外请求头</span>
-          <textarea name="extra_headers" placeholder='{"X-Custom":"value"}'>${esc(ch.extra_headers)}</textarea>
-        </label>
+        <div class="field" style="margin-bottom:2px">
+          <span>额外请求头 <em class="opt">可选</em></span>
+          <div class="eh-rows" id="eh-rows"></div>
+          <button type="button" class="btn btn-sm" id="eh-add">${icon('plus')}添加请求头</button>
+          <textarea name="extra_headers" class="hidden">${esc(ch.extra_headers)}</textarea>
+        </div>
       </div>
     </details>
     <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer">
@@ -1475,6 +1811,94 @@ function channelModal(ch, forceNew = false) {
       const syncType = () => { azureField.style.display = typeSel.value === 'azure' ? '' : 'none'; };
       typeSel.addEventListener('change', syncType);
       syncType();
+
+      // ---- 服务商预设快速填充 ----
+      $$('[data-ch-preset]', el).forEach(btn => {
+        btn.onclick = () => {
+          const p = CH_PRESETS[Number(btn.dataset.chPreset)];
+          if (!p) return;
+          typeSel.value = p.type;
+          syncType();
+          el.querySelector('[name=base_url]').value = p.url;
+          const nameInp = el.querySelector('[name=name]');
+          if (!nameInp.value.trim()) nameInp.value = p.name;
+          toast(`已填充 ${p.label} 默认配置`, 'ok');
+        };
+      });
+
+      // ---- 额外请求头键值对编辑器 ----
+      const ehBox = $('#eh-rows', el);
+      const ehRaw = el.querySelector('[name=extra_headers]');
+      const syncEH = () => {
+        const obj = {};
+        Array.from(ehBox.children).forEach(row => {
+          const k = row.querySelector('.eh-k').value.trim();
+          const v = row.querySelector('.eh-v').value;
+          if (k) obj[k] = v;
+        });
+        ehRaw.value = Object.keys(obj).length ? JSON.stringify(obj) : '';
+      };
+      const addEHRow = (k = '', v = '') => {
+        const row = document.createElement('div');
+        row.className = 'eh-row';
+        row.innerHTML = `
+          <input class="eh-k" placeholder="Header 名称，如 X-Custom" value="${esc(k)}" spellcheck="false">
+          <input class="eh-v" placeholder="Header 值" value="${esc(v)}" spellcheck="false">
+          <button type="button" class="icon-btn eh-del" title="删除请求头">${icon('x')}</button>`;
+        row.querySelector('.eh-del').onclick = () => {
+          row.remove();
+          if (!ehBox.children.length) addEHRow();
+          syncEH();
+        };
+        row.querySelectorAll('input').forEach(inp => inp.addEventListener('input', syncEH));
+        ehBox.appendChild(row);
+        return row;
+      };
+      let ehPreset = [];
+      try {
+        ehPreset = Object.entries(JSON.parse(ch.extra_headers || '{}') || {});
+      } catch (e) { ehPreset = []; }
+      if (ehPreset.length) ehPreset.forEach(([k, v]) => addEHRow(k, String(v)));
+      else addEHRow();
+      $('#eh-add', el).onclick = () => {
+        const row = addEHRow();
+        row.querySelector('.eh-k').focus();
+      };
+
+      // ---- 模态框内测试连接 ----
+      $('#ch-probe', el).onclick = async () => {
+        const g = n => el.querySelector(`[name=${n}]`);
+        syncEH();
+        const btn = $('#ch-probe', el);
+        const resBox = $('#ch-probe-res', el);
+        const baseURL = g('base_url').value.trim();
+        if (!baseURL) return toast('请先填写接口地址', 'err');
+        const old = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `${icon('refresh')}测试中...`;
+        resBox.innerHTML = '';
+        try {
+          const r = await api('/api/admin/channels/probe', {
+            method: 'POST',
+            body: {
+              type: g('type').value,
+              base_url: baseURL,
+              api_key: g('api_key').value.trim(),
+              api_version: g('api_version').value.trim(),
+              models: g('models').value.trim(),
+              extra_headers: g('extra_headers').value.trim(),
+            },
+          });
+          resBox.innerHTML = r.ok
+            ? `<div class="probe-res ok">${icon('check')}<span>连接正常 · ${r.latency_ms}ms · ${esc(r.message)}</span></div>`
+            : `<div class="probe-res err">${icon('alert')}<span>连接失败 (${r.latency_ms}ms)：${esc(r.message)}</span></div>`;
+        } catch (e) {
+          resBox.innerHTML = `<div class="probe-res err">${icon('alert')}<span>${esc(e.message)}</span></div>`;
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = old;
+        }
+      };
 
       // 高级设置里已有配置时自动展开，避免把旧配置藏起来
       const adv = el.querySelector('details.adv');
@@ -1632,6 +2056,7 @@ function channelModal(ch, forceNew = false) {
       $('[data-cancel]', el).onclick = close;
       $('[data-save]', el).onclick = async () => {
         const g = n => el.querySelector(`[name=${n}]`);
+        syncEH();
         const mm = collectMM();
         $$('.mm-row', el).forEach(r => r.classList.remove('err'));
         if (mm.bad) {
@@ -1722,10 +2147,10 @@ async function renderTokens() {
 
   $('#view').innerHTML = `
     <div class="stat-strip">
-      <div class="stat-mini"><span>总令牌</span><b>${S.tokens.length}</b></div>
-      <div class="stat-mini ok"><span>可用</span><b>${tkOk}</b></div>
-      <div class="stat-mini warn"><span>额度用尽</span><b>${tkWarn}</b></div>
-      <div class="stat-mini err"><span>禁用 / 过期</span><b>${tkOff}</b></div>
+      <div class="stat-mini clickable active" data-tk-stat=""><span>总令牌</span><b>${S.tokens.length}</b></div>
+      <div class="stat-mini ok clickable" data-tk-stat="on"><span>可用</span><b>${tkOk}</b></div>
+      <div class="stat-mini warn clickable" data-tk-stat="empty"><span>额度用尽</span><b>${tkWarn}</b></div>
+      <div class="stat-mini err clickable" data-tk-stat="off"><span>禁用 / 过期</span><b>${tkOff}</b></div>
     </div>
     <div class="card">
       <div class="toolbar">
@@ -1739,9 +2164,19 @@ async function renderTokens() {
         <div class="spacer"></div>
         <span style="font-size:12.3px;color:var(--muted)">共 ${S.tokens.length} 个令牌</span>
       </div>
+      <div class="bulk-bar hidden" id="tk-bulk">
+        <span>已选 <b id="tk-bulk-cnt">0</b> 个令牌</span>
+        <button class="btn btn-sm" id="tk-bulk-on">${icon('check')}批量启用</button>
+        <button class="btn btn-sm" id="tk-bulk-off">${icon('x')}批量禁用</button>
+        <button class="btn btn-sm" id="tk-bulk-reset">${icon('refresh')}批量重置用量</button>
+        <button class="btn btn-danger btn-sm" id="tk-bulk-del">${icon('trash')}批量删除</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost btn-sm" id="tk-bulk-clear">取消选择</button>
+      </div>
       <div class="table-wrap">
         <table class="table">
           <thead><tr>
+            <th style="width:36px"><input type="checkbox" class="chk" id="tk-all" title="全选"></th>
             <th style="width:44px">启用</th><th>名称</th><th>密钥</th><th>已用 / 额度</th>
             <th>限速</th><th>过期时间</th><th>最近使用</th><th class="th-right">操作</th>
           </tr></thead>
@@ -1750,30 +2185,99 @@ async function renderTokens() {
       </div>
     </div>`;
 
+  const tkSelected = new Set();
+  const syncTkBulk = () => {
+    const chks = $$('.tk-chk');
+    const checked = chks.filter(c => c.checked).length;
+    $('#tk-all').checked = chks.length > 0 && checked === chks.length;
+    $('#tk-all').indeterminate = checked > 0 && checked < chks.length;
+    $('#tk-bulk-cnt').textContent = String(tkSelected.size);
+    $('#tk-bulk').classList.toggle('hidden', tkSelected.size === 0);
+  };
+  const bindTkChecks = () => {
+    $$('.tk-chk').forEach(c => {
+      c.checked = tkSelected.has(c.dataset.tkid);
+      c.onchange = () => {
+        if (c.checked) tkSelected.add(c.dataset.tkid);
+        else tkSelected.delete(c.dataset.tkid);
+        syncTkBulk();
+      };
+    });
+    syncTkBulk();
+  };
+  $('#tk-all').onchange = e => {
+    const on = e.target.checked;
+    $$('.tk-chk').forEach(c => {
+      c.checked = on;
+      if (on) tkSelected.add(c.dataset.tkid);
+      else tkSelected.delete(c.dataset.tkid);
+    });
+    syncTkBulk();
+  };
+  $('#tk-bulk-clear').onclick = () => { tkSelected.clear(); bindTkChecks(); };
+  const bulkTkToggle = async enabled => {
+    const ids = Array.from(tkSelected);
+    if (!ids.length) return;
+    await Promise.all(ids.map(id => api(`/api/admin/tokens/${id}/toggle`, { method: 'POST', body: { enabled } })));
+    toast(enabled ? `已启用 ${ids.length} 个令牌` : `已禁用 ${ids.length} 个令牌`, 'ok');
+    go('tokens');
+  };
+  $('#tk-bulk-on').onclick = () => bulkTkToggle(true).catch(e => toast(e.message, 'err'));
+  $('#tk-bulk-off').onclick = () => bulkTkToggle(false).catch(e => toast(e.message, 'err'));
+  $('#tk-bulk-reset').onclick = () => {
+    const ids = Array.from(tkSelected);
+    if (!ids.length) return;
+    confirmDialog('批量重置用量', `确定将选中的 <b>${ids.length}</b> 个令牌已用额度归零？`, '确认重置', async () => {
+      await Promise.all(ids.map(id => api(`/api/admin/tokens/${id}/reset`, { method: 'POST' })));
+      toast(`已重置 ${ids.length} 个令牌用量`, 'ok');
+      go('tokens');
+    });
+  };
+  $('#tk-bulk-del').onclick = () => {
+    const ids = Array.from(tkSelected);
+    if (!ids.length) return;
+    confirmDialog('批量删除令牌', `确定删除选中的 <b>${ids.length}</b> 个令牌？此操作不可撤销。`, '确认删除', async () => {
+      await Promise.all(ids.map(id => api(`/api/admin/tokens/${id}`, { method: 'DELETE' })));
+      toast(`已删除 ${ids.length} 个令牌`, 'ok');
+      go('tokens');
+    });
+  };
+
   bindTokenRows();
+  bindTkChecks();
   const filter = () => {
     const q = $('#tk-q').value.trim().toLowerCase();
     const st = $('#tk-status').value;
+    $$('[data-tk-stat]').forEach(el => el.classList.toggle('active', el.dataset.tkStat === st));
     const list = S.tokens.filter(t => {
-      if (st === 'on' && (!t.enabled || (t.quota > 0 && t.used_quota >= t.quota))) return false;
-      if (st === 'off' && t.enabled) return false;
+      if (st === 'on' && tokenAbnormal(t)) return false;
+      if (st === 'off' && t.enabled && !(t.expires_at && t.expires_at < Date.now())) return false;
       if (st === 'empty' && !(t.quota > 0 && t.used_quota >= t.quota)) return false;
       if (q && !(`${t.name} ${t.note} ${t.key}`.toLowerCase().includes(q))) return false;
       return true;
     });
     $('#tk-body').innerHTML = tokenRows(list);
     bindTokenRows();
+    bindTkChecks();
   };
   $('#tk-q').oninput = filter;
   $('#tk-status').onchange = filter;
+  $$('[data-tk-stat]').forEach(el => {
+    el.onclick = () => {
+      const next = el.dataset.tkStat;
+      $('#tk-status').value = $('#tk-status').value === next && next !== '' ? '' : next;
+      filter();
+    };
+  });
 }
 
 function tokenRows(list) {
-  if (!list.length) return `<tr><td colspan="8"><div class="empty-sm">没有匹配的令牌</div></td></tr>`;
+  if (!list.length) return `<tr><td colspan="9"><div class="empty-sm">没有匹配的令牌</div></td></tr>`;
   return list.map(t => {
     const pct = t.quota > 0 ? Math.min(100, (t.used_quota / t.quota) * 100) : 0;
     const cls = pct >= 100 ? 'danger' : pct >= 80 ? 'warn' : '';
     return `<tr>
+      <td><input type="checkbox" class="chk tk-chk" data-tkid="${t.id}" aria-label="选择 ${esc(t.name)}"></td>
       <td><button class="switch" data-tk-toggle="${t.id}" aria-checked="${t.enabled}"></button></td>
       <td>
         <div class="cell-title">${esc(t.name)}${tokenAbnormal(t) ? ' ' + tokenBadge(t) : ''}</div>
@@ -1966,8 +2470,9 @@ function showKeyDialog(t) {
         <input value="${esc(t.key)}" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px">
       </label>
       <div class="code"><button class="code-copy" data-copy="${esc(snippet)}">复制</button>${esc(snippet)}</div>`,
-    footer: `<button class="btn" data-copykey>${icon('copy')}复制密钥</button><button class="btn btn-primary" data-done>完成</button>`,
+    footer: `<button class="btn" data-copyenv>${icon('code')}复制 .env</button><button class="btn" data-copykey>${icon('copy')}复制密钥</button><button class="btn btn-primary" data-done>完成</button>`,
     onMount(el, close) {
+      $('[data-copyenv]', el).onclick = () => copy(`OPENAI_BASE_URL=${location.origin}/v1\nOPENAI_API_KEY=${t.key}`, '已复制环境变量配置');
       $('[data-copykey]', el).onclick = () => copy(t.key);
       $('[data-copy]', el).onclick = () => copy(snippet);
       $('[data-done]', el).onclick = () => { close(); go('tokens'); };
@@ -2081,9 +2586,11 @@ async function renderLogs(silent = false) {
                 <td class="num nowrap">${l.latency_ms}ms
                   ${l.first_byte_ms > 0 && l.status < 400 ? `<div class="cell-sub">首字 ${l.first_byte_ms}ms</div>` : ''}
                 </td>
-                <td>${l.status >= 400 || l.status === 0
+                <td>${l.status === 0 || l.status >= 500
       ? `<span class="badge err">${l.status || 'ERR'}</span>`
-      : `<span class="badge ok">${l.status}</span>`}</td>
+      : l.status >= 400
+        ? `<span class="badge warn">${l.status}</span>`
+        : `<span class="badge ok">${l.status}</span>`}</td>
                 <td class="cell-sub" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.error)}">${esc(l.error || '')}</td>
               </tr>`).join('')
       : `<tr><td colspan="8"><div class="empty"><div class="icon">${icon('inbox')}</div><h4>没有匹配的记录</h4><p>换个时间范围或清空筛选条件试试。</p></div></td></tr>`}
@@ -2091,7 +2598,12 @@ async function renderLogs(silent = false) {
         </table>
       </div>
       <div class="pager">
-        <span>共 ${fmtNum(total)} 条 · 第 ${f.page} / ${pages} 页</span>
+        <div class="pager-left">
+          <span>共 ${fmtNum(total)} 条 · 第 ${f.page} / ${pages} 页</span>
+          <select id="log-size" class="pager-size" title="每页显示条数">
+            ${[20, 50, 100].map(n => `<option value="${n}" ${f.size === n ? 'selected' : ''}>${n} 条/页</option>`).join('')}
+          </select>
+        </div>
         <div class="pages">
           <button class="page-btn" id="prev-page" ${f.page <= 1 ? 'disabled' : ''}>${icon('left')}</button>
           ${pageButtons(f.page, pages)}
@@ -2110,6 +2622,7 @@ async function renderLogs(silent = false) {
   $('#log-model').onchange = e => { S.logs.model = e.target.value; S.logs.page = 1; go('logs'); };
   $('#log-token').onchange = e => { S.logs.token_id = e.target.value; S.logs.page = 1; go('logs'); };
   $('#log-channel').onchange = e => { S.logs.channel_id = e.target.value; S.logs.page = 1; go('logs'); };
+  $('#log-size').onchange = e => { S.logs.size = Number(e.target.value) || 20; S.logs.page = 1; go('logs'); };
   if ($('#log-reset-filter')) {
     $('#log-reset-filter').onclick = () => {
       S.logs = { page: 1, size: 20, status: '', q: '', token_id: '', channel_id: '', model: '', range: '7d' };
@@ -2242,7 +2755,7 @@ async function renderPlayground() {
   S.tokens = tokens || [];
   const enabledTokens = S.tokens.filter(t => t.enabled);
 
-  $('#topbar-actions').innerHTML = `<button class="btn btn-sm" id="pg-clear">${icon('trash')}清空对话</button>`;
+  $('#topbar-actions').innerHTML = `<button class="btn btn-sm" id="pg-curl">${icon('code')}复制 cURL</button><button class="btn btn-sm" id="pg-export">${icon('download')}导出对话</button><button class="btn btn-sm" id="pg-clear">${icon('trash')}清空对话</button>`;
 
   if (!enabledTokens.length) {
     $('#view').innerHTML = `<div class="card"><div class="empty">
@@ -2273,9 +2786,15 @@ async function renderPlayground() {
             <label class="field"><span>模型</span>
               <select id="pg-model"><option value="">加载中...</option></select>
             </label>
-            <label class="field"><span>系统提示（可选）</span>
+            <div class="field"><span>系统提示（可选）</span>
               <textarea id="pg-system" placeholder="你是一个简洁的助手">${esc(S.play.system)}</textarea>
-            </label>
+              <div class="preset-chips">
+                <button type="button" class="preset-chip" data-sys-preset="你是一个简洁、准确的 AI 助手。">通用助手</button>
+                <button type="button" class="preset-chip" data-sys-preset="你是一位资深工程师，请审查代码中的潜在 Bug、性能问题与安全隐患，并给出改进示例。">代码审查</button>
+                <button type="button" class="preset-chip" data-sys-preset="你是一位专业翻译，请将用户输入地道、流畅地翻译为中/英文，保留专业术语。">翻译专家</button>
+                <button type="button" class="preset-chip" data-sys-preset="请严格以合法 JSON 格式输出结果，不要包含多余的 Markdown 解释文字。">JSON 结构化</button>
+              </div>
+            </div>
             <label class="field"><span>温度 <b id="pg-temp-val" style="color:var(--ink)">${S.play.temperature}</b></span>
               <input id="pg-temp" type="range" min="0" max="2" step="0.1" value="${S.play.temperature}" style="width:100%;accent-color:var(--brand)">
             </label>
@@ -2301,6 +2820,7 @@ async function renderPlayground() {
           <textarea id="pg-input" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
           <div class="pg-input-row">
             <span class="pg-hint" id="pg-hint">${S.play.stream ? '流式输出' : '非流式输出'}</span>
+            <span class="pg-counter" id="pg-counter">0 字符 · 约 0 tokens</span>
             <div class="grow"></div>
             <button class="btn btn-sm hidden" id="pg-stop" style="color:var(--err);border-color:var(--err-line)">${icon('stop')}停止</button>
             <button class="btn btn-primary btn-sm" id="pg-send">${icon('send')}发送</button>
@@ -2315,6 +2835,51 @@ async function renderPlayground() {
     pgRenderMessages();
     toast('对话已清空', 'ok');
   };
+  $('#pg-curl').onclick = () => {
+    const msgs = [];
+    if (S.play.system.trim()) msgs.push({ role: 'system', content: S.play.system.trim() });
+    S.play.messages.forEach(m => msgs.push({ role: m.role, content: m.content }));
+    const draft = ($('#pg-input')?.value || '').trim();
+    if (draft || !msgs.length) msgs.push({ role: 'user', content: draft || '你好' });
+    const body = JSON.stringify({
+      model: S.play.model || 'gpt-4o-mini',
+      messages: msgs,
+      temperature: S.play.temperature,
+      max_tokens: S.play.maxTokens,
+      stream: S.play.stream,
+    });
+    const cmd = `curl ${location.origin}/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${pgTokenKey()}" \\\n  -d '${body.replace(/'/g, "'\\''")}'`;
+    copy(cmd, '已复制当前请求 cURL');
+  };
+  $('#pg-export').onclick = () => {
+    if (!S.play.messages.length) return toast('当前没有可导出的对话', 'err');
+    const lines = [`# AI Gateway 对话导出 (${S.play.model || '未指定模型'})`, ''];
+    if (S.play.system.trim()) lines.push(`> System: ${S.play.system.trim()}`, '');
+    S.play.messages.forEach(m => {
+      lines.push(`## ${m.role === 'user' ? 'User' : 'Assistant'}`, '', m.content || '', '');
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `chat-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('已导出 Markdown 对话', 'ok');
+  };
+  $$('[data-sys-preset]').forEach(b => {
+    b.onclick = () => {
+      S.play.system = b.dataset.sysPreset;
+      $('#pg-system').value = S.play.system;
+      toast('已应用系统提示预设', 'ok');
+    };
+  });
+  const updateCounter = () => {
+    const val = $('#pg-input').value || '';
+    const ascii = (val.match(/[\x00-\x7F]/g) || []).length;
+    const est = Math.ceil(ascii / 4 + (val.length - ascii) / 1.5);
+    $('#pg-counter').textContent = `${val.length} 字符 · 约 ${est} tokens`;
+  };
+  $('#pg-input').addEventListener('input', updateCounter);
   $('#pg-token').onchange = e => { S.play.tokenId = e.target.value; loadModels(); };
   $('#pg-system').oninput = e => { S.play.system = e.target.value; };
   $('#pg-temp').oninput = e => { S.play.temperature = Number(e.target.value); $('#pg-temp-val').textContent = e.target.value; };
@@ -2686,6 +3251,9 @@ async function renderSettings() {
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
               <button class="btn btn-sm" id="save-retention">保存</button>
               <button class="btn btn-sm" id="export-all">${icon('download')}导出全部日志</button>
+              <button class="btn btn-sm" id="export-cfg">${icon('download')}导出配置 (JSON)</button>
+              <button class="btn btn-sm" id="import-cfg">${icon('plus')}导入配置</button>
+              <input type="file" id="import-cfg-file" accept=".json,application/json" class="hidden">
               <button class="btn btn-danger btn-sm" id="wipe-logs">${icon('trash')}清空日志</button>
             </div>
           </div>
@@ -2710,6 +3278,7 @@ async function renderSettings() {
       </div>
     </div>`;
 
+  initPasswordToggles($('#view'));
   const adminSwitch = $('#set-admin-relay');
   adminSwitch.onclick = () => {
     const on = adminSwitch.getAttribute('aria-checked') !== 'true';
@@ -2767,6 +3336,50 @@ async function renderSettings() {
   };
 
   $('#export-all').onclick = () => { window.location = '/api/admin/logs/export'; };
+  $('#export-cfg').onclick = async () => {
+    try {
+      const [chs, tks] = await Promise.all([api('/api/admin/channels'), api('/api/admin/tokens')]);
+      const data = {
+        exported_at: new Date().toISOString(),
+        version: r.version,
+        channels: (chs.items || []).map(({ id, last_used_at, last_error, created_at, updated_at, ...rest }) => rest),
+        tokens: (tks.items || []).map(({ id, key, used_quota, last_used_at, created_at, ...rest }) => rest),
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `ai-gateway-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast(`已导出 ${data.channels.length} 个渠道与 ${data.tokens.length} 个令牌`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  $('#import-cfg').onclick = () => $('#import-cfg-file').click();
+  $('#import-cfg-file').onchange = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const [chsRes, tksRes] = await Promise.all([api('/api/admin/channels'), api('/api/admin/tokens')]);
+      const existCh = new Set((chsRes.items || []).map(c => c.name));
+      const existTk = new Set((tksRes.items || []).map(t => t.name));
+      let chAdd = 0, tkAdd = 0;
+      for (const c of (data.channels || [])) {
+        if (!c?.name || !c?.base_url || existCh.has(c.name)) continue;
+        await api('/api/admin/channels', { method: 'POST', body: c });
+        chAdd++;
+      }
+      for (const t of (data.tokens || [])) {
+        if (!t?.name || existTk.has(t.name)) continue;
+        await api('/api/admin/tokens', { method: 'POST', body: t });
+        tkAdd++;
+      }
+      toast(`导入完成：新增 ${chAdd} 个渠道、${tkAdd} 个令牌（同名已跳过）`, 'ok');
+    } catch (err) {
+      toast('导入失败：' + (err.message || 'JSON 格式错误'), 'err');
+    }
+  };
 
   $('#wipe-logs').onclick = () => confirmDialog(
     '清空全部日志',
