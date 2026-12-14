@@ -3209,16 +3209,6 @@ async function renderSettings() {
           </div>
         </div>
 
-        <div class="card mt">
-          <div class="card-head"><h3>${icon('server')}网络与出站</h3><span class="aside">适用于所有上游请求</span></div>
-          <div class="card-pad">
-            <label class="field"><span>出站代理</span>
-              <input id="set-proxy" value="${esc(st.proxy_url || '')}" placeholder="http://127.0.0.1:7890 或 socks5://...">
-              <em class="hint">留空则读取系统环境变量 HTTP_PROXY / HTTPS_PROXY</em>
-            </label>
-            <button class="btn" id="save-proxy">保存代理</button>
-          </div>
-        </div>
 
         <div class="card mt">
           <div class="card-head">
@@ -3348,17 +3338,6 @@ async function renderSettings() {
     btn.disabled = false;
   };
 
-  $('#save-proxy').onclick = async () => {
-    const btn = $('#save-proxy');
-    btn.disabled = true;
-    try {
-      await api('/api/admin/settings', { method: 'PUT', body: { proxy_url: $('#set-proxy').value.trim() } });
-      toast('代理已更新', 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-    }
-    btn.disabled = false;
-  };
 
   const httpsSwitch = $('#set-https-enabled');
   httpsSwitch.onclick = () => {
