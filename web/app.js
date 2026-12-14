@@ -74,6 +74,7 @@ const S = {
   logs: { page: 1, size: 20, status: '', q: '', token_id: '', channel_id: '', model: '', range: '7d' },
   logModels: [],
   settings: {},
+  settingsTab: 'general',
   autoTimer: null,
   play: { tokenId: '', model: '', messages: [], system: '', temperature: 0.7, maxTokens: 1024, stream: true, busy: false, abortCtrl: null, models: [] },
 };
@@ -3158,138 +3159,165 @@ async function renderSettings() {
   const hours = Math.floor((r.uptime || 0) / 3600);
   const mins = Math.floor(((r.uptime || 0) % 3600) / 60);
 
+  const curTab = S.settingsTab || 'general';
+  const navTabs = [
+    ['general', '基础设置', 'settings'],
+    ['tls', '域名与 HTTPS', 'server'],
+    ['security', '安全设置', 'shield'],
+    ['data', '数据与日志', 'database'],
+    ['about', '运行信息', 'info'],
+  ];
+
   $('#view').innerHTML = `
-    <div class="grid grid-even">
-      <div>
-        <div class="card">
-          <div class="card-head"><h3>${icon('settings')}基础设置</h3><span class="aside">保存后立即生效</span></div>
-          <div class="card-pad">
-            <label class="field"><span>站点名称</span>
-              <input id="set-site" value="${esc(st.site_name || 'AI Gateway')}" maxlength="40">
+    <nav class="settings-nav" aria-label="设置分类">
+      ${navTabs.map(([k, label, ic]) => `
+        <button type="button" class="settings-tab ${curTab === k ? 'active' : ''}" data-stab="${k}">${icon(ic)}<span>${label}</span></button>
+      `).join('')}
+    </nav>
+
+    <div class="settings-panel ${curTab === 'general' ? 'active' : ''}" data-spanel="general">
+      <div class="card">
+        <div class="card-head"><h3>${icon('settings')}基础设置</h3><span class="aside">保存后立即生效</span></div>
+        <div class="card-pad">
+          <label class="field"><span>站点名称</span>
+            <input id="set-site" value="${esc(st.site_name || 'AI Gateway')}" maxlength="40">
+          </label>
+          <div class="form-row-3">
+            <label class="field"><span>失败重试次数</span>
+              <input id="set-retries" type="number" min="0" max="10" value="${esc(st.max_retries || '2')}">
             </label>
-            <div class="form-row-3">
-              <label class="field"><span>失败重试次数</span>
-                <input id="set-retries" type="number" min="0" max="10" value="${esc(st.max_retries || '2')}">
-              </label>
-              <label class="field"><span>请求超时（秒）</span>
-                <input id="set-timeout" type="number" min="5" max="3600" value="${esc(st.request_timeout || '300')}">
-              </label>
-              <label class="field"><span>首字超时（秒）</span>
-                <input id="set-header-timeout" type="number" min="5" max="300" value="${esc(st.header_timeout || '60')}">
-              </label>
-            </div>
-            <div class="form-row-3">
-              <label class="field"><span>默认最大 Token</span>
-                <input id="set-max-tokens" type="number" min="1" max="128000" value="${esc(st.default_max_tokens || '4096')}">
-              </label>
-              <label class="field"><span>Azure API 版本</span>
-                <input id="set-azure-ver" value="${esc(st.azure_api_version || '2024-02-01')}" maxlength="40">
-              </label>
-              <label class="field"><span>登录有效期（小时）</span>
-                <input id="set-ttl" type="number" min="1" max="8760" value="${esc(st.session_ttl_hours || '168')}">
-              </label>
-            </div>
-            <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:16px">
-              <button type="button" class="switch" id="set-admin-relay" aria-checked="${st.allow_admin_relay === '1'}"></button>
-              允许管理员会话直接调用 /v1（便于调试）
+            <label class="field"><span>请求超时（秒）</span>
+              <input id="set-timeout" type="number" min="5" max="3600" value="${esc(st.request_timeout || '300')}">
             </label>
-            <div class="form-error" id="set-err"></div>
-            <button class="btn btn-primary" id="save-settings">保存设置</button>
+            <label class="field"><span>首字超时（秒）</span>
+              <input id="set-header-timeout" type="number" min="5" max="300" value="${esc(st.header_timeout || '60')}">
+            </label>
           </div>
+          <div class="form-row-3">
+            <label class="field"><span>默认最大 Token</span>
+              <input id="set-max-tokens" type="number" min="1" max="128000" value="${esc(st.default_max_tokens || '4096')}">
+            </label>
+            <label class="field"><span>Azure API 版本</span>
+              <input id="set-azure-ver" value="${esc(st.azure_api_version || '2024-02-01')}" maxlength="40">
+            </label>
+            <label class="field"><span>登录有效期（小时）</span>
+              <input id="set-ttl" type="number" min="1" max="8760" value="${esc(st.session_ttl_hours || '168')}">
+            </label>
+          </div>
+          <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:16px">
+            <button type="button" class="switch" id="set-admin-relay" aria-checked="${st.allow_admin_relay === '1'}"></button>
+            允许管理员会话直接调用 /v1（便于调试）
+          </label>
+          <div class="form-error" id="set-err"></div>
+          <button class="btn btn-primary" id="save-settings">保存设置</button>
         </div>
+      </div>
+    </div>
 
-
-        <div class="card mt">
-          <div class="card-head">
-            <h3>${icon('shield')}域名与自动 HTTPS 证书</h3>
-            <span class="badge ${r.cert_status && r.cert_status.issued ? 'ok dot' : (r.cert_status && r.cert_status.enabled ? 'warn' : '')}" id="cert-badge">${r.cert_status && r.cert_status.issued ? '证书已签发' : (r.cert_status && r.cert_status.enabled ? '等待签发' : '未启用')}</span>
+    <div class="settings-panel ${curTab === 'tls' ? 'active' : ''}" data-spanel="tls">
+      <div class="card">
+        <div class="card-head">
+          <h3>${icon('server')}域名与自动 HTTPS 证书</h3>
+          <span class="badge ${r.cert_status && r.cert_status.issued ? 'ok dot' : (r.cert_status && r.cert_status.enabled ? 'warn' : '')}" id="cert-badge">${r.cert_status && r.cert_status.issued ? '证书已签发' : (r.cert_status && r.cert_status.enabled ? '等待签发' : '未启用')}</span>
+        </div>
+        <div class="card-pad">
+          <label class="field"><span>服务域名</span>
+            <input id="set-domain" value="${esc(st.domain || '')}" placeholder="例如 gw.example.com（多个域名用逗号分隔）">
+            <em class="hint">请先将域名 A/AAAA 记录解析到本机公网 IP，并放行 80 / 443 端口</em>
+          </label>
+          <div class="form-row-3">
+            <label class="field"><span>通知邮箱（可选）</span>
+              <input id="set-acme-email" type="email" value="${esc(st.acme_email || '')}" placeholder="admin@example.com">
+            </label>
+            <label class="field"><span>HTTPS 监听地址</span>
+              <input id="set-https-addr" value="${esc(st.https_addr || ':443')}" placeholder=":443">
+            </label>
+            <label class="field"><span>HTTP-01 验证端口</span>
+              <input id="set-http-chal-addr" value="${esc(st.http_challenge_addr || ':80')}" placeholder=":80（填 off 关闭）">
+            </label>
           </div>
-          <div class="card-pad">
-            <label class="field"><span>服务域名</span>
-              <input id="set-domain" value="${esc(st.domain || '')}" placeholder="例如 gw.example.com（多个域名用逗号分隔）">
-              <em class="hint">请先将域名 A/AAAA 记录解析到本机公网 IP，并放行 80 / 443 端口</em>
-            </label>
-            <div class="form-row-3">
-              <label class="field"><span>通知邮箱（可选）</span>
-                <input id="set-acme-email" type="email" value="${esc(st.acme_email || '')}" placeholder="admin@example.com">
-              </label>
-              <label class="field"><span>HTTPS 监听地址</span>
-                <input id="set-https-addr" value="${esc(st.https_addr || ':443')}" placeholder=":443">
-              </label>
-              <label class="field"><span>HTTP-01 验证端口</span>
-                <input id="set-http-chal-addr" value="${esc(st.http_challenge_addr || ':80')}" placeholder=":80（填 off 关闭）">
-              </label>
-            </div>
-            <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:14px">
-              <button type="button" class="switch" id="set-https-enabled" aria-checked="${st.https_enabled === '1'}"></button>
-              启用自动 HTTPS（Let's Encrypt 自动申请与续期证书）
-            </label>
-            <div id="cert-status-box" class="kv" style="margin-bottom:14px"></div>
-            <div class="form-error" id="tls-err"></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-primary" id="save-tls">保存并应用</button>
-              <button class="btn" id="issue-cert">立即申请 / 续期证书</button>
-            </div>
+          <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:14px">
+            <button type="button" class="switch" id="set-https-enabled" aria-checked="${st.https_enabled === '1'}"></button>
+            启用自动 HTTPS（Let's Encrypt 自动申请与续期证书）
+          </label>
+          <div id="cert-status-box" class="kv" style="margin-bottom:14px"></div>
+          <div class="form-error" id="tls-err"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="save-tls">保存并应用</button>
+            <button class="btn" id="issue-cert">立即申请 / 续期证书</button>
           </div>
         </div>
       </div>
+    </div>
 
-      <div>
-        <div class="card">
-          <div class="card-head"><h3>${icon('shield')}修改密码</h3><span class="aside">其他设备会退出登录</span></div>
-          <div class="card-pad">
-            <label class="field"><span>当前密码</span>
-              <input id="pw-old" type="password" autocomplete="current-password">
+    <div class="settings-panel ${curTab === 'security' ? 'active' : ''}" data-spanel="security">
+      <div class="card">
+        <div class="card-head"><h3>${icon('shield')}修改密码</h3><span class="aside">其他设备会退出登录</span></div>
+        <div class="card-pad">
+          <label class="field"><span>当前密码</span>
+            <input id="pw-old" type="password" autocomplete="current-password">
+          </label>
+          <div class="form-row">
+            <label class="field"><span>新密码</span>
+              <input id="pw-new" type="password" autocomplete="new-password">
             </label>
-            <div class="form-row">
-              <label class="field"><span>新密码</span>
-                <input id="pw-new" type="password" autocomplete="new-password">
-              </label>
-              <label class="field"><span>确认新密码</span>
-                <input id="pw-new2" type="password" autocomplete="new-password">
-              </label>
-            </div>
-            <div class="form-error" id="pw-err"></div>
-            <button class="btn" id="save-pw">更新密码</button>
+            <label class="field"><span>确认新密码</span>
+              <input id="pw-new2" type="password" autocomplete="new-password">
+            </label>
+          </div>
+          <div class="form-error" id="pw-err"></div>
+          <button class="btn" id="save-pw">更新密码</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-panel ${curTab === 'data' ? 'active' : ''}" data-spanel="data">
+      <div class="card">
+        <div class="card-head"><h3>${icon('database')}数据与日志</h3></div>
+        <div class="card-pad">
+          <label class="field"><span>日志保留天数</span>
+            <input id="set-retention" type="number" min="0" max="3650" value="${esc(st.log_retention_days || '30')}">
+            <em class="hint">0 表示永久保留；过期日志会定期自动清理</em>
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+            <button class="btn btn-sm" id="save-retention">保存</button>
+            <button class="btn btn-sm" id="export-all">${icon('download')}导出全部日志</button>
+            <button class="btn btn-sm" id="export-cfg">${icon('download')}导出配置 (JSON)</button>
+            <button class="btn btn-sm" id="import-cfg">${icon('plus')}导入配置</button>
+            <input type="file" id="import-cfg-file" accept=".json,application/json" class="hidden">
+            <button class="btn btn-danger btn-sm" id="wipe-logs">${icon('trash')}清空日志</button>
           </div>
         </div>
+      </div>
+    </div>
 
-        <div class="card mt">
-          <div class="card-head"><h3>${icon('database')}数据与日志</h3></div>
-          <div class="card-pad">
-            <label class="field"><span>日志保留天数</span>
-              <input id="set-retention" type="number" min="0" max="3650" value="${esc(st.log_retention_days || '30')}">
-              <em class="hint">0 表示永久保留；过期日志会定期自动清理</em>
-            </label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
-              <button class="btn btn-sm" id="save-retention">保存</button>
-              <button class="btn btn-sm" id="export-all">${icon('download')}导出全部日志</button>
-              <button class="btn btn-sm" id="export-cfg">${icon('download')}导出配置 (JSON)</button>
-              <button class="btn btn-sm" id="import-cfg">${icon('plus')}导入配置</button>
-              <input type="file" id="import-cfg-file" accept=".json,application/json" class="hidden">
-              <button class="btn btn-danger btn-sm" id="wipe-logs">${icon('trash')}清空日志</button>
-            </div>
-          </div>
+    <div class="settings-panel ${curTab === 'about' ? 'active' : ''}" data-spanel="about">
+      <div class="card">
+        <div class="card-head">
+          <h3>${icon('info')}运行信息</h3>
+          ${health && health.status === 'ok' ? '<span class="badge ok dot">健康检查正常</span>' : '<span class="badge warn">未知</span>'}
         </div>
-
-        <div class="card mt">
-          <div class="card-head">
-            <h3>${icon('info')}运行信息</h3>
-            ${health && health.status === 'ok' ? '<span class="badge ok dot">健康检查正常</span>' : '<span class="badge warn">未知</span>'}
+        <div class="card-pad">
+          <div class="kv">
+            <div class="kv-row"><span>版本</span><span class="mono">v${esc(r.version)}</span></div>
+            <div class="kv-row"><span>运行时长</span><span>${hours} 小时 ${mins} 分</span></div>
+            <div class="kv-row"><span>接口地址</span><span class="mono">${esc(location.origin)}/v1</span></div>
+            <div class="kv-row"><span>健康端点</span><span class="mono">${esc(location.origin)}/healthz</span></div>
+            <div class="kv-row"><span>数据文件</span><span class="mono">${esc(r.data_dir)}/gateway.db</span></div>
           </div>
-          <div class="card-pad">
-            <div class="kv">
-              <div class="kv-row"><span>版本</span><span class="mono">v${esc(r.version)}</span></div>
-              <div class="kv-row"><span>运行时长</span><span>${hours} 小时 ${mins} 分</span></div>
-              <div class="kv-row"><span>接口地址</span><span class="mono">${esc(location.origin)}/v1</span></div>
-              <div class="kv-row"><span>健康端点</span><span class="mono">${esc(location.origin)}/healthz</span></div>
-              <div class="kv-row"><span>数据文件</span><span class="mono">${esc(r.data_dir)}/gateway.db</span></div>
-            </div>
-            <div class="callout" style="margin-top:14px">${icon('info')}<div>备份只需复制 <code>gateway.db</code> 一个文件，渠道、令牌与日志都在里面。</div></div>
-          </div>
+          <div class="callout" style="margin-top:14px">${icon('info')}<div>备份只需复制 <code>gateway.db</code> 一个文件，渠道、令牌与日志都在里面。</div></div>
         </div>
       </div>
     </div>`;
+
+  $$('[data-stab]').forEach(btn => {
+    btn.onclick = () => {
+      const tab = btn.dataset.stab;
+      S.settingsTab = tab;
+      $$('[data-stab]').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
+      $$('[data-spanel]').forEach(p => p.classList.toggle('active', p.dataset.spanel === tab));
+    };
+  });
 
   initPasswordToggles($('#view'));
   const adminSwitch = $('#set-admin-relay');
