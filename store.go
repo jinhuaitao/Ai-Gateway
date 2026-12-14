@@ -311,6 +311,11 @@ var defaultSettings = map[string]string{
 	"session_ttl_hours":   "168",
 	"azure_api_version":   "2024-02-01",
 	"proxy_url":           "",
+	"domain":              "",
+	"https_enabled":       "0",
+	"acme_email":          "",
+	"https_addr":          ":443",
+	"http_challenge_addr": ":80",
 }
 
 func (a *App) Setting(key string) string {

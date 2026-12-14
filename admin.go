@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -874,11 +875,27 @@ func (a *App) handleClearLogs(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
-		"settings": a.AllSettings(),
-		"version":  version,
-		"uptime":   int(time.Since(a.started).Seconds()),
-		"data_dir": a.dataDir,
+		"settings":    a.AllSettings(),
+		"cert_status": a.CertStatus(),
+		"version":     version,
+		"uptime":      int(time.Since(a.started).Seconds()),
+		"data_dir":    a.dataDir,
 	})
+}
+
+func (a *App) handleCertStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, a.CertStatus())
+}
+
+func (a *App) handleCertIssue(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	st, err := a.IssueCertNow(ctx)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error(), "cert_status": st})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "cert_status": st})
 }
 
 var editableSettings = map[string]bool{
@@ -891,7 +908,12 @@ var editableSettings = map[string]bool{
 	"default_max_tokens": true,
 	"azure_api_version":  true,
 	"session_ttl_hours":  true,
-	"proxy_url":          true,
+	"proxy_url":           true,
+	"domain":              true,
+	"https_enabled":       true,
+	"acme_email":          true,
+	"https_addr":          true,
+	"http_challenge_addr": true,
 }
 
 func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
@@ -900,6 +922,7 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, 400, "请求格式错误")
 		return
 	}
+	tlsChanged := false
 	for k, v := range req {
 		if !editableSettings[k] {
 			continue
@@ -957,6 +980,43 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 				apiErr(w, 400, "代理地址需以 http:// https:// socks5:// 开头")
 				return
 			}
+		case "domain":
+			if v != "" {
+				domains := normalizeDomains(v)
+				if len(domains) == 0 {
+					apiErr(w, 400, "请输入合法的域名（例如 gw.example.com）")
+					return
+				}
+				for _, d := range domains {
+					if !isValidDomain(d) {
+						apiErr(w, 400, "域名格式不合法: "+d)
+						return
+					}
+				}
+				v = strings.Join(domains, ",")
+			}
+			tlsChanged = true
+		case "https_enabled":
+			if v != "1" {
+				v = "0"
+			}
+			tlsChanged = true
+		case "acme_email":
+			if v != "" && (!strings.Contains(v, "@") || len(v) > 120) {
+				apiErr(w, 400, "邮箱格式不正确")
+				return
+			}
+			tlsChanged = true
+		case "https_addr":
+			if v == "" {
+				v = ":443"
+			}
+			tlsChanged = true
+		case "http_challenge_addr":
+			if v == "" {
+				v = ":80"
+			}
+			tlsChanged = true
 		}
 		if err := a.SetSetting(k, v); err != nil {
 			apiErr(w, 500, "保存失败")
@@ -966,7 +1026,10 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			a.rebuildClient()
 		}
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "settings": a.AllSettings()})
+	if tlsChanged {
+		a.reloadTLS()
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "settings": a.AllSettings(), "cert_status": a.CertStatus()})
 }
 
 func maxInt(a, b int) int {

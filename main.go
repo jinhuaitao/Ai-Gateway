@@ -42,13 +42,18 @@ func main() {
 
 	mux := http.NewServeMux()
 	app.Routes(mux)
+	handler := withRecover(withAccessLog(app.HTTPHandlerWithACME(mux), *debug))
+	app.mainAddr = *addr
+	app.rootHandler = handler
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           withRecover(withAccessLog(mux, *debug)),
+		Handler:           handler,
 		ReadHeaderTimeout: 20 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+
+	app.reloadTLS()
 
 	initialized, _ := app.IsInitialized()
 	if !*noOpen {

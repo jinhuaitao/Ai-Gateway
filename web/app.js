@@ -3219,6 +3219,40 @@ async function renderSettings() {
             <button class="btn" id="save-proxy">保存代理</button>
           </div>
         </div>
+
+        <div class="card mt">
+          <div class="card-head">
+            <h3>${icon('shield')}域名与自动 HTTPS 证书</h3>
+            <span class="badge ${r.cert_status && r.cert_status.issued ? 'ok dot' : (r.cert_status && r.cert_status.enabled ? 'warn' : '')}" id="cert-badge">${r.cert_status && r.cert_status.issued ? '证书已签发' : (r.cert_status && r.cert_status.enabled ? '等待签发' : '未启用')}</span>
+          </div>
+          <div class="card-pad">
+            <label class="field"><span>服务域名</span>
+              <input id="set-domain" value="${esc(st.domain || '')}" placeholder="例如 gw.example.com（多个域名用逗号分隔）">
+              <em class="hint">请先将域名 A/AAAA 记录解析到本机公网 IP，并放行 80 / 443 端口</em>
+            </label>
+            <div class="form-row-3">
+              <label class="field"><span>通知邮箱（可选）</span>
+                <input id="set-acme-email" type="email" value="${esc(st.acme_email || '')}" placeholder="admin@example.com">
+              </label>
+              <label class="field"><span>HTTPS 监听地址</span>
+                <input id="set-https-addr" value="${esc(st.https_addr || ':443')}" placeholder=":443">
+              </label>
+              <label class="field"><span>HTTP-01 验证端口</span>
+                <input id="set-http-chal-addr" value="${esc(st.http_challenge_addr || ':80')}" placeholder=":80（填 off 关闭）">
+              </label>
+            </div>
+            <label style="display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2);cursor:pointer;margin-bottom:14px">
+              <button type="button" class="switch" id="set-https-enabled" aria-checked="${st.https_enabled === '1'}"></button>
+              启用自动 HTTPS（Let's Encrypt 自动申请与续期证书）
+            </label>
+            <div id="cert-status-box" class="kv" style="margin-bottom:14px"></div>
+            <div class="form-error" id="tls-err"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary" id="save-tls">保存并应用</button>
+              <button class="btn" id="issue-cert">立即申请 / 续期证书</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div>
@@ -3323,6 +3357,86 @@ async function renderSettings() {
     } catch (e) {
       toast(e.message, 'err');
     }
+    btn.disabled = false;
+  };
+
+  const httpsSwitch = $('#set-https-enabled');
+  httpsSwitch.onclick = () => {
+    const on = httpsSwitch.getAttribute('aria-checked') !== 'true';
+    httpsSwitch.setAttribute('aria-checked', String(on));
+  };
+
+  const renderCertBox = (cs) => {
+    const box = $('#cert-status-box');
+    const badge = $('#cert-badge');
+    if (!cs) { box.innerHTML = ''; return; }
+    if (cs.issued) {
+      badge.className = 'badge ok dot';
+      badge.textContent = '证书已签发';
+    } else if (cs.enabled) {
+      badge.className = 'badge warn';
+      badge.textContent = '等待签发';
+    } else {
+      badge.className = 'badge';
+      badge.textContent = '未启用';
+    }
+    const expStr = cs.not_after ? `${new Date(cs.not_after).toLocaleString()}（剩余 ${cs.days_left} 天）` : '尚未签发';
+    box.innerHTML = `
+      <div class="kv-row"><span>HTTPS 服务</span><span>${cs.https_active ? '<span class="badge ok dot">监听中 ' + esc(cs.https_addr) + '</span>' : '<span class="badge">未启动</span>'}</span></div>
+      <div class="kv-row"><span>证书颁发者</span><span>${esc(cs.issuer || '—')}</span></div>
+      <div class="kv-row"><span>证书有效期</span><span>${esc(expStr)}</span></div>
+      <div class="kv-row"><span>证书目录</span><span class="mono">${esc(cs.cert_dir || '')}</span></div>
+    `;
+    $('#tls-err').textContent = cs.last_error || '';
+  };
+  renderCertBox(r.cert_status);
+
+  const saveTLS = async () => {
+    $('#tls-err').textContent = '';
+    const res = await api('/api/admin/settings', {
+      method: 'PUT',
+      body: {
+        domain: $('#set-domain').value.trim(),
+        acme_email: $('#set-acme-email').value.trim(),
+        https_addr: $('#set-https-addr').value.trim() || ':443',
+        http_challenge_addr: $('#set-http-chal-addr').value.trim() || ':80',
+        https_enabled: httpsSwitch.getAttribute('aria-checked') === 'true' ? '1' : '0',
+      },
+    });
+    if (res.settings && res.settings.domain !== undefined) {
+      $('#set-domain').value = res.settings.domain;
+    }
+    renderCertBox(res.cert_status);
+    return res;
+  };
+
+  $('#save-tls').onclick = async () => {
+    const btn = $('#save-tls');
+    btn.disabled = true;
+    try {
+      await saveTLS();
+      toast('域名与 HTTPS 配置已保存', 'ok');
+    } catch (e) {
+      $('#tls-err').textContent = e.message;
+    }
+    btn.disabled = false;
+  };
+
+  $('#issue-cert').onclick = async () => {
+    const btn = $('#issue-cert');
+    btn.disabled = true;
+    btn.textContent = '正在向 Let\'s Encrypt 申请...';
+    $('#tls-err').textContent = '';
+    try {
+      await saveTLS();
+      const res = await api('/api/admin/cert/issue', { method: 'POST' });
+      renderCertBox(res.cert_status);
+      toast('证书申请成功', 'ok');
+    } catch (e) {
+      $('#tls-err').textContent = e.message;
+      toast('证书申请失败：' + e.message, 'err');
+    }
+    btn.textContent = '立即申请 / 续期证书';
     btn.disabled = false;
   };
 

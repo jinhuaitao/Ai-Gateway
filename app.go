@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/crypto/acme/autocert"
 )
 
 type fastSettings struct {
@@ -64,6 +66,16 @@ type App struct {
 	sessMap  map[string]cachedSession
 	logCh    chan *LogEntry
 	logDone  chan struct{}
+
+	mainAddr       string
+	rootHandler    http.Handler
+	tlsMu          sync.Mutex
+	acmeMgr        *autocert.Manager
+	httpsSrv       *http.Server
+	httpChalSrv    *http.Server
+	tlsLastErr     string
+	tlsHTTPSActive bool
+	tlsHTTPActive  bool
 }
 
 func hasProxyEnv() bool {
@@ -158,6 +170,7 @@ func NewApp(dataDir string, debug bool) (*App, error) {
 }
 
 func (a *App) Close() {
+	a.StopTLS()
 	if a.logCh != nil {
 		close(a.logCh)
 		<-a.logDone
@@ -229,6 +242,8 @@ func (a *App) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/admin/logs", a.authed(a.handleClearLogs))
 	mux.HandleFunc("GET /api/admin/settings", a.authed(a.handleGetSettings))
 	mux.HandleFunc("PUT /api/admin/settings", a.authed(a.handleSaveSettings))
+	mux.HandleFunc("GET /api/admin/cert/status", a.authed(a.handleCertStatus))
+	mux.HandleFunc("POST /api/admin/cert/issue", a.authed(a.handleCertIssue))
 
 	// 中转接口
 	mux.HandleFunc("/v1/", a.handleRelay)
