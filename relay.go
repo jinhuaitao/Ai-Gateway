@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
@@ -17,14 +17,29 @@ import (
 	"time"
 )
 
-// ---------- 限流 ----------
+// ---------- 限流（64 分片锁 + 滑动窗口） ----------
 
-type rateLimiter struct {
-	mu sync.Mutex
-	m  map[int64][]int64 // tokenID -> 请求时间戳（毫秒）
+type rateBucket struct {
+	ts   []int64
+	head int
 }
 
-func newRateLimiter() *rateLimiter { return &rateLimiter{m: map[int64][]int64{}} }
+type rateShard struct {
+	mu sync.Mutex
+	m  map[int64]*rateBucket
+}
+
+type rateLimiter struct {
+	shards [64]rateShard
+}
+
+func newRateLimiter() *rateLimiter {
+	rl := &rateLimiter{}
+	for i := range rl.shards {
+		rl.shards[i].m = map[int64]*rateBucket{}
+	}
+	return rl
+}
 
 // allow 采用滑动窗口，limit 为每分钟允许的请求数
 func (l *rateLimiter) allow(id int64, limit int) bool {
@@ -33,39 +48,56 @@ func (l *rateLimiter) allow(id int64, limit int) bool {
 	}
 	now := time.Now().UnixMilli()
 	cutoff := now - 60_000
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	list := l.m[id]
-	keep := list[:0]
-	for _, ts := range list {
-		if ts > cutoff {
-			keep = append(keep, ts)
-		}
+	s := &l.shards[uint64(id)&63]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	b, ok := s.m[id]
+	if !ok {
+		b = &rateBucket{ts: make([]int64, 0, 16)}
+		s.m[id] = b
 	}
-	if len(keep) >= limit {
-		l.m[id] = keep
+	for b.head < len(b.ts) && b.ts[b.head] <= cutoff {
+		b.head++
+	}
+	active := len(b.ts) - b.head
+	if active >= limit {
+		if b.head > 64 && b.head >= len(b.ts)/2 {
+			copy(b.ts, b.ts[b.head:])
+			b.ts = b.ts[:active]
+			b.head = 0
+		}
 		return false
 	}
-	l.m[id] = append(keep, now)
+	b.ts = append(b.ts, now)
+	if b.head > 64 && b.head >= len(b.ts)/2 {
+		n := len(b.ts) - b.head
+		copy(b.ts, b.ts[b.head:])
+		b.ts = b.ts[:n]
+		b.head = 0
+	}
 	return true
 }
 
 func (l *rateLimiter) gc() {
 	cutoff := time.Now().UnixMilli() - 120_000
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for k, v := range l.m {
-		keep := v[:0]
-		for _, ts := range v {
-			if ts > cutoff {
-				keep = append(keep, ts)
+	for i := range l.shards {
+		s := &l.shards[i]
+		s.mu.Lock()
+		for k, b := range s.m {
+			for b.head < len(b.ts) && b.ts[b.head] <= cutoff {
+				b.head++
+			}
+			n := len(b.ts) - b.head
+			if n <= 0 {
+				delete(s.m, k)
+			} else if b.head > 0 {
+				copy(b.ts, b.ts[b.head:])
+				b.ts = b.ts[:n]
+				b.head = 0
 			}
 		}
-		if len(keep) == 0 {
-			delete(l.m, k)
-		} else {
-			l.m[k] = keep
-		}
+		s.mu.Unlock()
 	}
 }
 
@@ -88,6 +120,7 @@ type relayCtx struct {
 	path              string
 	ip                string
 	usageFromUpstream bool
+	parsedObj         map[string]any
 }
 
 func (rc *relayCtx) finish(a *App) {
@@ -131,6 +164,20 @@ func (rc *relayCtx) finish(a *App) {
 	})
 }
 
+// readBodyLimit 按 Content-Length 预分配读取请求/响应体，减少反复扩容拷贝
+func readBodyLimit(r io.Reader, contentLen, limit int64) ([]byte, error) {
+	var buf bytes.Buffer
+	if contentLen > 0 {
+		n := contentLen
+		if n > limit {
+			n = limit
+		}
+		buf.Grow(int(n))
+	}
+	_, err := io.Copy(&buf, io.LimitReader(r, limit))
+	return buf.Bytes(), err
+}
+
 // ---------- 入口 ----------
 
 func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +206,7 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 	rc.token = tok
 
 	// 读取请求体
-	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+	body, err := readBodyLimit(r.Body, r.ContentLength, 64<<20)
 	if err != nil {
 		rc.status = 400
 		rc.errMsg = "读取请求体失败"
@@ -175,10 +222,12 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var obj map[string]any
-	isJSON := strings.Contains(r.Header.Get("Content-Type"), "json") || (len(body) > 0 && body[0] == '{')
+	// 仅解析顶层 JSON 键值，避免在透传路径反序列化整个 messages/tools 树
+	var rawObj map[string]json.RawMessage
+	trimmed := bytes.TrimLeft(body, " \t\r\n")
+	isJSON := strings.Contains(r.Header.Get("Content-Type"), "json") || (len(trimmed) > 0 && trimmed[0] == '{')
 	if isJSON && len(body) > 0 {
-		if err := json.Unmarshal(body, &obj); err != nil {
+		if err := json.Unmarshal(body, &rawObj); err != nil {
 			rc.status = 400
 			rc.errMsg = "请求体不是合法的 JSON"
 			rc.finish(a)
@@ -186,13 +235,20 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if obj != nil {
-		rc.model, _ = obj["model"].(string)
-		rc.stream, _ = obj["stream"].(bool)
+	hasStreamOptions := false
+	if rawObj != nil {
+		if mRaw, ok := rawObj["model"]; ok {
+			_ = json.Unmarshal(mRaw, &rc.model)
+		}
+		if sRaw, ok := rawObj["stream"]; ok {
+			_ = json.Unmarshal(sRaw, &rc.stream)
+		}
+		_, hasStreamOptions = rawObj["stream_options"]
 	}
 	if rc.model == "" {
 		rc.model = r.URL.Query().Get("model")
 	}
+	initStream := rc.stream
 
 	// 令牌状态校验
 	if msg, code := a.checkToken(tok, rc.model); msg != "" {
@@ -240,20 +296,16 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 		attempts++
 		rc.channel = ch
 		rc.upstreamModel = mapModel(ch, rc.model)
-		// 清除上一次失败尝试残留的状态：上游可能用 text/event-stream 头把
-		// rc.stream 置为 true，若不在重试前复位，后续正常的 JSON 响应会被误当流式处理。
+		// 清除上一次失败尝试残留的状态
 		rc.firstByte = 0
 		rc.promptTokens = 0
 		rc.completionTokens = 0
 		rc.totalTokens = 0
 		rc.usageFromUpstream = false
 		rc.errMsg = ""
-		rc.stream = false
-		if obj != nil {
-			rc.stream, _ = obj["stream"].(bool)
-		}
+		rc.stream = initStream
 
-		handled, retryable, emsg := a.forward(w, r, rc, ch, body, obj, isJSON)
+		handled, retryable, emsg := a.forward(w, r, rc, ch, body, rawObj, isJSON, hasStreamOptions)
 		if handled {
 			rc.finish(a)
 			return
@@ -290,9 +342,15 @@ func (a *App) authRelay(r *http.Request) (*Token, string) {
 	if key == "" {
 		key = r.Header.Get("x-api-key")
 	}
+	allowAdmin := func() bool {
+		if fs := a.fastSet.Load(); fs != nil {
+			return fs.allowAdminRelay
+		}
+		return a.Setting("allow_admin_relay") == "1"
+	}
 	if key == "" {
 		// 允许管理员会话直接调用（便于调试）
-		if a.Setting("allow_admin_relay") == "1" {
+		if allowAdmin() {
 			if u := a.currentUser(r); u != nil {
 				return &Token{ID: 0, Name: "管理员:" + u.Username, Enabled: true}, ""
 			}
@@ -300,7 +358,7 @@ func (a *App) authRelay(r *http.Request) (*Token, string) {
 		return nil, "缺少 API Key，请在请求头中携带 Authorization: Bearer sk-xxxx"
 	}
 	if !strings.HasPrefix(key, "sk-") {
-		if a.Setting("allow_admin_relay") == "1" {
+		if allowAdmin() {
 			if u := a.currentUser(r); u != nil {
 				return &Token{ID: 0, Name: "管理员:" + u.Username, Enabled: true}, ""
 			}
@@ -327,8 +385,16 @@ func (a *App) checkToken(t *Token, model string) (string, int) {
 	if t.Quota > 0 && t.UsedQuota >= t.Quota {
 		return fmt.Sprintf("该令牌额度已用尽（%d/%d tokens）", t.UsedQuota, t.Quota), 429
 	}
-	if model != "" && t.AllowedModels != "" && !matchModelList(t.AllowedModels, model) {
-		return fmt.Sprintf("该令牌无权访问模型 %q", model), 403
+	if model != "" && t.AllowedModels != "" {
+		matched := false
+		if t.parsedAllowed != nil {
+			matched = matchModelSlice(t.parsedAllowed, model)
+		} else {
+			matched = matchModelList(t.AllowedModels, model)
+		}
+		if !matched {
+			return fmt.Sprintf("该令牌无权访问模型 %q", model), 403
+		}
 	}
 	return "", 0
 }
@@ -353,7 +419,11 @@ func (a *App) serveModels(w http.ResponseWriter, r *http.Request, rc *relayCtx) 
 		out = append(out, m{ID: id, Object: "model", Created: 1700000000, OwnedBy: "ai-gateway"})
 	}
 	for _, ch := range channels {
-		for _, id := range splitModels(ch.Models) {
+		ms := ch.parsedModels
+		if ms == nil {
+			ms = splitModels(ch.Models)
+		}
+		for _, id := range ms {
 			add(id)
 		}
 		for _, k := range mappingKeys(ch) {
@@ -387,10 +457,8 @@ func splitModels(s string) []string {
 	})
 }
 
-// matchModelList 支持精确、前缀通配（gpt-*）、全通配（*）
-func matchModelList(list, model string) bool {
-	for _, p := range splitModels(list) {
-		p = strings.TrimSpace(p)
+func matchModelSlice(patterns []string, model string) bool {
+	for _, p := range patterns {
 		if p == "" {
 			continue
 		}
@@ -402,6 +470,11 @@ func matchModelList(list, model string) bool {
 		}
 	}
 	return false
+}
+
+// matchModelList 支持精确、前缀通配（gpt-*）、全通配（*）
+func matchModelList(list, model string) bool {
+	return matchModelSlice(splitModels(list), model)
 }
 
 // mappingKeys 返回模型映射里配置的「对外模型名」
@@ -426,18 +499,21 @@ func mappingKeys(ch *Channel) []string {
 // channelSupportsModel 判断渠道能否处理某个对外模型名
 // 支持三种来源：模型列表精确/通配匹配、模型映射的左侧键、列表留空表示全部
 func channelSupportsModel(ch *Channel, model string) bool {
-	ms := strings.TrimSpace(ch.Models)
-	keys := mappingKeys(ch)
-
-	if ms != "" && matchModelList(ms, model) {
+	if ch.parsedModels != nil {
+		if len(ch.parsedModels) > 0 && matchModelSlice(ch.parsedModels, model) {
+			return true
+		}
+	} else if ms := strings.TrimSpace(ch.Models); ms != "" && matchModelList(ms, model) {
 		return true
 	}
+
+	keys := mappingKeys(ch)
 	for _, k := range keys {
 		if k == model {
 			return true
 		}
 	}
-	if ms == "" {
+	if len(ch.parsedModels) == 0 && strings.TrimSpace(ch.Models) == "" {
 		// 列表留空：配了映射就只认映射里的名字，否则视为接受全部模型
 		return len(keys) == 0
 	}
@@ -485,7 +561,7 @@ func (a *App) candidates(model, path string) []*Channel {
 	if err != nil {
 		return nil
 	}
-	var matched []*Channel
+	matched := make([]*Channel, 0, len(list))
 	for _, ch := range list {
 		if !channelSupportsPath(ch, path) {
 			continue
@@ -500,21 +576,41 @@ func (a *App) candidates(model, path string) []*Channel {
 
 // weightedOrder 先按 priority 降序分组，组内按权重随机打散
 func weightedOrder(list []*Channel) []*Channel {
-	sort.SliceStable(list, func(i, j int) bool { return list[i].Priority > list[j].Priority })
+	if len(list) <= 1 {
+		return list
+	}
+	// cachedEnabledChannels 已按 priority DESC 排序，仅在未有序时才排序
+	sorted := true
+	for i := 1; i < len(list); i++ {
+		if list[i].Priority > list[i-1].Priority {
+			sorted = false
+			break
+		}
+	}
+	if !sorted {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].Priority > list[j].Priority })
+	}
+
 	out := make([]*Channel, 0, len(list))
 	for i := 0; i < len(list); {
-		j := i
+		j := i + 1
 		for j < len(list) && list[j].Priority == list[i].Priority {
 			j++
 		}
-		group := append([]*Channel{}, list[i:j]...)
+		if j-i == 1 {
+			out = append(out, list[i])
+			i = j
+			continue
+		}
+		group := make([]*Channel, j-i)
+		copy(group, list[i:j])
 		// 组内加权随机
 		for len(group) > 0 {
 			total := 0
 			for _, c := range group {
 				total += maxInt(c.Weight, 1)
 			}
-			r := rand.Intn(total)
+			r := rand.IntN(total)
 			idx := 0
 			for k, c := range group {
 				w := maxInt(c.Weight, 1)
@@ -525,7 +621,8 @@ func weightedOrder(list []*Channel) []*Channel {
 				r -= w
 			}
 			out = append(out, group[idx])
-			group = append(group[:idx], group[idx+1:]...)
+			group[idx] = group[len(group)-1]
+			group = group[:len(group)-1]
 		}
 		i = j
 	}
@@ -569,7 +666,7 @@ func isKeyError(status int) bool {
 }
 
 // forward 在单个渠道上转发；渠道配了多个 Key 时按轮询顺序逐个尝试
-func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, body []byte, obj map[string]any, isJSON bool) (handled, retryable bool, errMsg string) {
+func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, body []byte, rawObj map[string]json.RawMessage, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string) {
 	keys := ch.parsedKeys
 	if keys == nil {
 		keys = splitKeys(ch.APIKey)
@@ -581,7 +678,7 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *
 
 	for i := 0; i < len(keys); i++ {
 		idx := (start + i) % len(keys)
-		h, ret, msg, status := a.forwardWithKey(w, r, rc, ch, keys[idx], body, obj, isJSON)
+		h, ret, msg, status := a.forwardWithKey(w, r, rc, ch, keys[idx], body, rawObj, isJSON, hasStreamOptions)
 		if h {
 			return true, false, ""
 		}
@@ -598,7 +695,9 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *
 	return false, true, "该渠道所有 Key 均不可用"
 }
 
-func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, key string, body []byte, obj map[string]any, isJSON bool) (handled, retryable bool, errMsg string, status int) {
+var streamOptionsUsageJSON = json.RawMessage(`{"include_usage":true}`)
+
+func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, key string, body []byte, rawObj map[string]json.RawMessage, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string, status int) {
 	timeout := ch.Timeout
 	if timeout <= 0 {
 		timeout = a.SettingInt("request_timeout", 300)
@@ -606,57 +705,72 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	// 模型映射：请求体里的 model 也要换成上游实际模型名
-	srcObj := obj
 	upBody := body
-	if isJSON && obj != nil && rc.upstreamModel != "" && rc.upstreamModel != rc.model {
-		clone := make(map[string]any, len(obj)+1)
-		for k, v := range obj {
-			clone[k] = v
-		}
-		clone["model"] = rc.upstreamModel
-		if b, err := json.Marshal(clone); err == nil {
-			srcObj = clone
-			upBody = b
-		}
-	}
-	baseBody := upBody // 未注入 stream_options 的版本，供降级重试
 	var upContentType = r.Header.Get("Content-Type")
 	stream := rc.stream
+	useStreamUsage := false
+	needModelMap := isJSON && rawObj != nil && rc.upstreamModel != "" && rc.upstreamModel != rc.model
 
-	// 协议适配：OpenAI -> Anthropic
 	if ch.Type == "anthropic" {
-		conv, err := convertToAnthropic(srcObj, rc.upstreamModel, a.SettingInt("default_max_tokens", 4096))
+		if rc.parsedObj == nil && len(body) > 0 {
+			var obj map[string]any
+			if err := json.Unmarshal(body, &obj); err != nil {
+				return false, false, "请求转换失败: " + err.Error(), 0
+			}
+			rc.parsedObj = obj
+		}
+		conv, err := convertToAnthropic(rc.parsedObj, rc.upstreamModel, a.SettingInt("default_max_tokens", 4096))
 		if err != nil {
 			return false, false, "请求转换失败: " + err.Error(), 0
 		}
 		upBody = conv
-		baseBody = conv
 		upContentType = "application/json"
-	}
-
-	// 流式请求注入 include_usage，便于精确计费
-	useStreamUsage := false
-	if stream && (ch.Type == "openai" || ch.Type == "azure") && srcObj != nil {
-		if _, ok := srcObj["stream_options"]; !ok {
-			clone := make(map[string]any, len(srcObj)+1)
-			for k, v := range srcObj {
+	} else {
+		needStreamUsage := stream && (ch.Type == "openai" || ch.Type == "azure") && rawObj != nil && !hasStreamOptions
+		if needModelMap || needStreamUsage {
+			clone := make(map[string]json.RawMessage, len(rawObj)+1)
+			for k, v := range rawObj {
 				clone[k] = v
 			}
-			clone["stream_options"] = map[string]any{"include_usage": true}
+			if needModelMap {
+				if mb, err := json.Marshal(rc.upstreamModel); err == nil {
+					clone["model"] = mb
+				}
+			}
+			if needStreamUsage {
+				clone["stream_options"] = streamOptionsUsageJSON
+			}
 			if b, err := json.Marshal(clone); err == nil {
 				upBody = b
-				useStreamUsage = true
+				useStreamUsage = needStreamUsage
 			}
 		}
 	}
 
+	buildBaseBody := func() []byte {
+		if !needModelMap {
+			return body
+		}
+		clone := make(map[string]json.RawMessage, len(rawObj))
+		for k, v := range rawObj {
+			clone[k] = v
+		}
+		if mb, err := json.Marshal(rc.upstreamModel); err == nil {
+			clone["model"] = mb
+		}
+		if b, err := json.Marshal(clone); err == nil {
+			return b
+		}
+		return body
+	}
+
+	azureVer := a.Setting("azure_api_version")
 	buildReq := func(withUsage bool) (*http.Request, error) {
 		b := upBody
 		if !withUsage && useStreamUsage {
-			b = baseBody
+			b = buildBaseBody()
 		}
-		u, err := buildUpstreamURL(ch, r.URL.Path, rc.upstreamModel, a.Setting("azure_api_version"))
+		u, err := buildUpstreamURL(ch, r.URL.Path, rc.upstreamModel, azureVer)
 		if err != nil {
 			return nil, err
 		}
@@ -682,7 +796,7 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 		default:
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
-		applyExtraHeaders(req, ch.ExtraHeaders)
+		applyChannelHeaders(req, ch)
 		return req, nil
 	}
 
@@ -748,7 +862,7 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 		return h, ret, msg, 0
 	}
 
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	b, err := readBodyLimit(resp.Body, resp.ContentLength, 64<<20)
 	if err != nil {
 		return false, true, "读取上游响应失败: " + err.Error(), 0
 	}
@@ -805,6 +919,27 @@ func isRetryableStatus(status int) bool {
 
 // ---------- 流式 ----------
 
+// readLine 优先使用零分配的 ReadSlice，仅在超长行时回退拷贝拼接
+func readLine(reader *bufio.Reader) ([]byte, error) {
+	frag, err := reader.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return frag, err
+	}
+	buf := make([]byte, len(frag))
+	copy(buf, frag)
+	for err == bufio.ErrBufferFull {
+		frag, err = reader.ReadSlice('\n')
+		buf = append(buf, frag...)
+	}
+	return buf, err
+}
+
+var (
+	sseDataPrefix = []byte("data:")
+	sseDoneToken  = []byte("[DONE]")
+	usageKeyBytes = []byte(`"usage"`)
+)
+
 func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *relayCtx) (bool, bool, string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -824,7 +959,7 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 	started := false
 
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readLine(reader)
 		if len(line) > 0 {
 			if !started {
 				w.WriteHeader(200)
@@ -838,13 +973,14 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 				rc.errMsg = "客户端断开"
 				return true, false, ""
 			}
-			if flusher != nil {
+			trimmed := bytes.TrimSpace(line)
+			// 仅在事件结束（空行）或缓冲区无剩余可读数据时才 Flush，减少系统调用
+			if flusher != nil && (len(trimmed) == 0 || reader.Buffered() == 0) {
 				flusher.Flush()
 			}
-			trimmed := bytes.TrimSpace(line)
-			if bytes.HasPrefix(trimmed, []byte("data:")) {
+			if bytes.HasPrefix(trimmed, sseDataPrefix) {
 				payload := bytes.TrimSpace(trimmed[5:])
-				if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
+				if len(payload) > 0 && !bytes.Equal(payload, sseDoneToken) {
 					a.parseStreamChunk(payload, rc, &content)
 				}
 			}
@@ -866,6 +1002,9 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 		// 上游返回空流，视为可重试失败
 		return false, true, "上游返回空流"
 	}
+	if flusher != nil {
+		flusher.Flush()
+	}
 	rc.status = 200
 	if !rc.usageFromUpstream || rc.totalTokens == 0 {
 		if rc.completionTokens == 0 && content.Len() > 0 {
@@ -878,6 +1017,11 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 
 // parseStreamChunk 从 SSE 数据块中提取 usage 与正文，用于计费
 func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Builder) {
+	hasUsage := bytes.Contains(payload, usageKeyBytes)
+	// 若已拿到上游 usage，且本帧不包含 usage，则直接跳过 JSON 反序列化
+	if rc.usageFromUpstream && !hasUsage {
+		return
+	}
 	var obj struct {
 		Usage *struct {
 			PromptTokens     int `json:"prompt_tokens"`
@@ -915,7 +1059,7 @@ func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Bu
 			rc.usageFromUpstream = true
 		}
 	}
-	if content.Len() < 1<<20 {
+	if !rc.usageFromUpstream && content.Len() < 1<<20 {
 		for _, ch := range obj.Choices {
 			content.WriteString(ch.Delta.Content)
 			content.WriteString(ch.Delta.ReasoningContent)
@@ -933,6 +1077,9 @@ type usageInfo struct {
 }
 
 func (a *App) extractUsageJSON(body []byte, rc *relayCtx) {
+	if !bytes.Contains(body, usageKeyBytes) {
+		return
+	}
 	var obj struct {
 		Usage *struct {
 			PromptTokens     int `json:"prompt_tokens"`
@@ -1085,6 +1232,20 @@ func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string,
 		}
 		return base + p, nil
 	}
+}
+
+func applyChannelHeaders(req *http.Request, ch *Channel) {
+	if ch.parsedHeaders != nil {
+		for k, v := range ch.parsedHeaders {
+			if strings.EqualFold(k, "Host") {
+				req.Host = v
+				continue
+			}
+			req.Header.Set(k, v)
+		}
+		return
+	}
+	applyExtraHeaders(req, ch.ExtraHeaders)
 }
 
 func applyExtraHeaders(req *http.Request, raw string) {

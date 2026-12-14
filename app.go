@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"log"
@@ -17,22 +18,49 @@ import (
 	"time"
 )
 
+type fastSettings struct {
+	maxRetries       int
+	requestTimeout   int
+	headerTimeout    int
+	defaultMaxTokens int
+	allowAdminRelay  bool
+	azureAPIVersion  string
+}
+
+type usageAcc struct {
+	pending  atomic.Int64
+	lastUsed atomic.Int64
+}
+
+type cachedSession struct {
+	user      *User
+	expiresAt int64
+	cachedAt  int64
+}
+
 type App struct {
 	db       *sql.DB
 	dataDir  string
 	debug    bool
 	setMu    sync.RWMutex
 	settings map[string]string
+	fastSet  atomic.Pointer[fastSettings]
 	client   atomic.Pointer[http.Client]
 	keyRR    sync.Map // channelID -> *uint64，多 Key 轮询游标
 	limiter  *rateLimiter
 	started  time.Time
 	static   fs.FS
 
+	chLoadMu sync.Mutex
 	chCache  atomic.Pointer[[]*Channel]
 	chOKMu   sync.Map // channelID -> int64 (last OK DB write ms)
+	chErrMu  sync.Map // channelID -> int64 (last Error DB write ms)
 	tokMu    sync.RWMutex
 	tokCache map[string]*Token
+	tokByID  map[int64]*Token
+	tokUsage sync.Map // tokenID -> *usageAcc
+	sessMu   sync.RWMutex
+	sessMap  map[string]cachedSession
 	logCh    chan *LogEntry
 	logDone  chan struct{}
 }
@@ -110,6 +138,8 @@ func NewApp(dataDir string, debug bool) (*App, error) {
 		started:  time.Now(),
 		static:   staticFS(),
 		tokCache: map[string]*Token{},
+		tokByID:  map[int64]*Token{},
+		sessMap:  map[string]cachedSession{},
 		logCh:    make(chan *LogEntry, 4096),
 		logDone:  make(chan struct{}),
 	}
@@ -124,6 +154,7 @@ func (a *App) Close() {
 		close(a.logCh)
 		<-a.logDone
 	}
+	a.flushTokenUsage()
 	if a.db != nil {
 		a.db.Close()
 	}
@@ -304,7 +335,7 @@ func withRecover(next http.Handler) http.Handler {
 
 func withAccessLog(next http.Handler, debug bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !debug && !strings.HasPrefix(r.URL.Path, "/v1/") {
+		if !debug {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -344,14 +375,12 @@ func openaiErr(w http.ResponseWriter, status int, typ, msg string) {
 }
 
 func readJSON(r *http.Request, v any) error {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
-	if err != nil {
-		return err
-	}
-	if len(body) == 0 {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 32<<20))
+	err := dec.Decode(v)
+	if errors.Is(err, io.EOF) {
 		return nil
 	}
-	return json.Unmarshal(body, v)
+	return err
 }
 
 func clientIP(r *http.Request) string {
@@ -362,7 +391,8 @@ func clientIP(r *http.Request) string {
 		return v
 	}
 	if v := r.Header.Get("X-Forwarded-For"); v != "" {
-		return strings.TrimSpace(strings.Split(v, ",")[0])
+		ip, _, _ := strings.Cut(v, ",")
+		return strings.TrimSpace(ip)
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

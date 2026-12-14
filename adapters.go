@@ -347,6 +347,78 @@ func mapStopReason(s string) string {
 	return "stop"
 }
 
+type openaiStreamFn struct {
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments"`
+}
+
+type openaiStreamToolCall struct {
+	Index    int            `json:"index"`
+	ID       string         `json:"id,omitempty"`
+	Type     string         `json:"type,omitempty"`
+	Function openaiStreamFn `json:"function"`
+}
+
+type openaiStreamDelta struct {
+	Role             string                 `json:"role,omitempty"`
+	Content          *string                `json:"content,omitempty"`
+	ReasoningContent string                 `json:"reasoning_content,omitempty"`
+	ToolCalls        []openaiStreamToolCall `json:"tool_calls,omitempty"`
+}
+
+type openaiStreamChoice struct {
+	Index        int               `json:"index"`
+	Delta        openaiStreamDelta `json:"delta"`
+	FinishReason *string           `json:"finish_reason"`
+}
+
+type openaiStreamUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+type openaiStreamChunk struct {
+	ID      string               `json:"id"`
+	Object  string               `json:"object"`
+	Created int64                `json:"created"`
+	Model   string               `json:"model"`
+	Choices []openaiStreamChoice `json:"choices"`
+	Usage   *openaiStreamUsage   `json:"usage,omitempty"`
+}
+
+type anthropicStreamEvent struct {
+	Type         string `json:"type"`
+	Index        int    `json:"index"`
+	ContentBlock struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"content_block"`
+	Delta struct {
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
+	} `json:"delta"`
+	Message struct {
+		Usage struct {
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
+	} `json:"message"`
+	Usage struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+var (
+	sseLineEnd  = []byte("\n\n")
+	sseDoneLine = []byte("data: [DONE]\n\n")
+)
+
 // streamAnthropic 把 Anthropic 的流式事件转换为 OpenAI SSE
 func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *relayCtx) (bool, bool, string) {
 	h := w.Header()
@@ -359,30 +431,25 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	}
 	flusher, _ := w.(http.Flusher)
 
-	id := "chatcmpl-" + randomHex(12)
-	created := time.Now().Unix()
-	model := rc.model
-	// 与 streamPassthrough 一致：拿到上游首个有效事件才提交 200，
-	// 首字节前失败仍可切换渠道重试。
+	chunk := openaiStreamChunk{
+		ID:      "chatcmpl-" + randomHex(12),
+		Object:  "chat.completion.chunk",
+		Created: time.Now().Unix(),
+		Model:   rc.model,
+		Choices: []openaiStreamChoice{{Index: 0}},
+	}
 	started := false
+	emptyStr := ""
 
-	writeChunk := func(delta map[string]any, finish any, usage map[string]any) {
-		chunk := map[string]any{
-			"id":      id,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   model,
-			"choices": []any{map[string]any{
-				"index":         0,
-				"delta":         delta,
-				"finish_reason": finish,
-			}},
-		}
-		if usage != nil {
-			chunk["usage"] = usage
-		}
-		b, _ := json.Marshal(chunk)
-		fmt.Fprintf(w, "data: %s\n\n", b)
+	writeChunk := func(delta openaiStreamDelta, finish *string, usage *openaiStreamUsage) {
+		chunk.Choices[0].Delta = delta
+		chunk.Choices[0].FinishReason = finish
+		chunk.Usage = usage
+		b, _ := json.Marshal(&chunk)
+		_, _ = w.Write(sseDataPrefix)
+		_, _ = w.Write([]byte(" "))
+		_, _ = w.Write(b)
+		_, _ = w.Write(sseLineEnd)
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -392,11 +459,11 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	}
 	// 首个真实数据帧到达才提交响应头，并补发 OpenAI 标准的 role 首帧。
 	// 在此之前上游失败可切换渠道重试，不会给用户留下空的 200。
-	send := func(delta map[string]any, finish any, usage map[string]any) {
+	send := func(delta openaiStreamDelta, finish *string, usage *openaiStreamUsage) {
 		if !started {
 			w.WriteHeader(200)
 			started = true
-			writeChunk(map[string]any{"role": "assistant", "content": ""}, nil, nil)
+			writeChunk(openaiStreamDelta{Role: "assistant", Content: &emptyStr}, nil, nil)
 		}
 		writeChunk(delta, finish, usage)
 	}
@@ -406,40 +473,16 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	var content strings.Builder
 	finishReason := "stop"
 	streamErr := ""
+	var ev anthropicStreamEvent
 
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readLine(reader)
 		if len(line) > 0 {
 			trimmed := bytes.TrimSpace(line)
-			if bytes.HasPrefix(trimmed, []byte("data:")) {
+			if bytes.HasPrefix(trimmed, sseDataPrefix) {
 				payload := bytes.TrimSpace(trimmed[5:])
 				if len(payload) > 0 {
-					var ev struct {
-						Type         string `json:"type"`
-						Index        int    `json:"index"`
-						ContentBlock struct {
-							Type string `json:"type"`
-							ID   string `json:"id"`
-							Name string `json:"name"`
-						} `json:"content_block"`
-						Delta struct {
-							Type        string `json:"type"`
-							Text        string `json:"text"`
-							Thinking    string `json:"thinking"`
-							PartialJSON string `json:"partial_json"`
-							StopReason  string `json:"stop_reason"`
-						} `json:"delta"`
-						Message struct {
-							Usage struct {
-								InputTokens  int `json:"input_tokens"`
-								OutputTokens int `json:"output_tokens"`
-							} `json:"usage"`
-						} `json:"message"`
-						Usage struct {
-							InputTokens  int `json:"input_tokens"`
-							OutputTokens int `json:"output_tokens"`
-						} `json:"usage"`
-					}
+					ev = anthropicStreamEvent{}
 					if json.Unmarshal(payload, &ev) == nil {
 						switch ev.Type {
 						case "message_start":
@@ -448,14 +491,14 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 							}
 						case "content_block_start":
 							if ev.ContentBlock.Type == "tool_use" {
-								send(map[string]any{
-									"tool_calls": []any{map[string]any{
-										"index": ev.Index,
-										"id":    ev.ContentBlock.ID,
-										"type":  "function",
-										"function": map[string]any{
-											"name":      ev.ContentBlock.Name,
-											"arguments": "",
+								send(openaiStreamDelta{
+									ToolCalls: []openaiStreamToolCall{{
+										Index: ev.Index,
+										ID:    ev.ContentBlock.ID,
+										Type:  "function",
+										Function: openaiStreamFn{
+											Name:      ev.ContentBlock.Name,
+											Arguments: "",
 										},
 									}},
 								}, nil, nil)
@@ -463,16 +506,17 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 						case "content_block_delta":
 							if ev.Delta.Text != "" {
 								content.WriteString(ev.Delta.Text)
-								send(map[string]any{"content": ev.Delta.Text}, nil, nil)
+								txt := ev.Delta.Text
+								send(openaiStreamDelta{Content: &txt}, nil, nil)
 							} else if ev.Delta.Thinking != "" {
 								content.WriteString(ev.Delta.Thinking)
-								send(map[string]any{"reasoning_content": ev.Delta.Thinking}, nil, nil)
+								send(openaiStreamDelta{ReasoningContent: ev.Delta.Thinking}, nil, nil)
 							} else if ev.Delta.PartialJSON != "" {
-								send(map[string]any{
-									"tool_calls": []any{map[string]any{
-										"index": ev.Index,
-										"function": map[string]any{
-											"arguments": ev.Delta.PartialJSON,
+								send(openaiStreamDelta{
+									ToolCalls: []openaiStreamToolCall{{
+										Index: ev.Index,
+										Function: openaiStreamFn{
+											Arguments: ev.Delta.PartialJSON,
 										},
 									}},
 								}, nil, nil)
@@ -524,13 +568,13 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	rc.totalTokens = rc.promptTokens + rc.completionTokens
 	rc.usageFromUpstream = true
 
-	usage := map[string]any{
-		"prompt_tokens":     rc.promptTokens,
-		"completion_tokens": rc.completionTokens,
-		"total_tokens":      rc.totalTokens,
+	usage := &openaiStreamUsage{
+		PromptTokens:     rc.promptTokens,
+		CompletionTokens: rc.completionTokens,
+		TotalTokens:      rc.totalTokens,
 	}
-	send(map[string]any{}, finishReason, usage)
-	fmt.Fprint(w, "data: [DONE]\n\n")
+	send(openaiStreamDelta{}, &finishReason, usage)
+	_, _ = w.Write(sseDoneLine)
 	if flusher != nil {
 		flusher.Flush()
 	}

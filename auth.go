@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -108,7 +109,8 @@ func isHTTPS(r *http.Request) bool {
 		return true
 	}
 	if p := r.Header.Get("X-Forwarded-Proto"); p != "" {
-		return strings.EqualFold(strings.Split(p, ",")[0], "https")
+		first, _, _ := strings.Cut(p, ",")
+		return strings.EqualFold(strings.TrimSpace(first), "https")
 	}
 	return false
 }
@@ -353,11 +355,22 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// truncate 按 rune 截断，避免把中文等多字节字符从中间切断产生乱码。
+// truncate 按 rune 截断，避免把中文等多字节字符从中间切断产生乱码（零分配快速路径）。
 func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
 		return s
 	}
-	return string(r[:n])
+	count := 0
+	for i := 0; i < len(s); {
+		if count == n {
+			return s[:i]
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		count++
+	}
+	return s
 }
