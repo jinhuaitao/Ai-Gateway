@@ -125,6 +125,21 @@ type relayCtx struct {
 	parsedObj         map[string]any
 }
 
+var relayCtxPool = sync.Pool{
+	New: func() any { return &relayCtx{} },
+}
+
+func getRelayCtx() *relayCtx {
+	rc := relayCtxPool.Get().(*relayCtx)
+	*rc = relayCtx{}
+	return rc
+}
+
+func putRelayCtx(rc *relayCtx) {
+	*rc = relayCtx{}
+	relayCtxPool.Put(rc)
+}
+
 func (rc *relayCtx) finish(a *App) {
 	latency := int(time.Since(rc.start).Milliseconds())
 	if rc.totalTokens == 0 {
@@ -220,7 +235,11 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rc := &relayCtx{start: time.Now(), path: r.URL.Path, ip: clientIP(r)}
+	rc := getRelayCtx()
+	rc.start = time.Now()
+	rc.path = r.URL.Path
+	rc.ip = clientIP(r)
+	defer putRelayCtx(rc)
 
 	// 鉴权：下游令牌，或（可选的）管理员会话
 	tok, errMsg := a.authRelay(r)
@@ -340,7 +359,9 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[relay] 渠道 %s 失败(第%d次): %s", ch.Name, attempts, emsg)
 		}
 		a.MarkChannelError(ch.ID, emsg)
-		if !retryable {
+		if retryable {
+			a.recordChannelFailure(ch.ID)
+		} else {
 			break
 		}
 		rc.retries++
@@ -427,6 +448,15 @@ func (a *App) checkToken(t *Token, model string) (string, int) {
 // ---------- 模型列表 ----------
 
 func (a *App) serveModels(w http.ResponseWriter, r *http.Request, rc *relayCtx) {
+	hasFilter := rc.token != nil && rc.token.AllowedModels != ""
+	if !hasFilter {
+		if cached := a.modelsJSON.Load(); cached != nil {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(200)
+			_, _ = w.Write(*cached)
+			return
+		}
+	}
 	channels, _ := a.cachedEnabledChannels()
 	seen := map[string]bool{}
 	type m struct {
@@ -470,7 +500,19 @@ func (a *App) serveModels(w http.ResponseWriter, r *http.Request, rc *relayCtx) 
 		out = allowed
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	writeJSON(w, 200, map[string]any{"object": "list", "data": out})
+	payload, err := json.Marshal(map[string]any{"object": "list", "data": out})
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"object": "list", "data": out})
+		return
+	}
+	if !hasFilter {
+		cp := make([]byte, len(payload))
+		copy(cp, payload)
+		a.modelsJSON.Store(&cp)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(200)
+	_, _ = w.Write(payload)
 	// 拉取模型列表不计入调用统计
 }
 
@@ -580,7 +622,7 @@ func channelSupportsPath(ch *Channel, path string) bool {
 	p := strings.TrimSuffix(path, "/")
 	switch ch.Type {
 	case "anthropic":
-		return strings.HasSuffix(p, "/chat/completions")
+		return strings.HasSuffix(p, "/chat/completions") || strings.HasSuffix(p, "/messages")
 	case "azure":
 		return strings.HasSuffix(p, "/chat/completions") || strings.HasSuffix(p, "/completions") || strings.HasSuffix(p, "/embeddings")
 	default:
@@ -601,7 +643,7 @@ func (a *App) candidates(model, path string) []*Channel {
 				matched = append(matched, ch)
 			}
 		}
-		return weightedOrder(matched)
+		return a.prioritizeReadyChannels(weightedOrder(matched))
 	}
 
 	exact := snap.byModelExact[model]
@@ -632,7 +674,7 @@ func (a *App) candidates(model, path string) []*Channel {
 			}
 		}
 	}
-	return weightedOrder(matched)
+	return a.prioritizeReadyChannels(weightedOrder(matched))
 }
 
 // weightedOrder 先按 priority 降序分组，组内按权重随机打散
@@ -726,7 +768,105 @@ func isKeyError(status int) bool {
 	return status == 401 || status == 403 || status == 429
 }
 
-// forward 在单个渠道上转发；渠道配了多个 Key 时按轮询顺序逐个尝试
+type cooldownState struct {
+	mu       sync.Mutex
+	failures int
+	untilMs  int64
+}
+
+func (a *App) recordChannelFailure(chID int64) {
+	v, _ := a.chCool.LoadOrStore(chID, &cooldownState{})
+	st := v.(*cooldownState)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := nowMs()
+	if st.untilMs > 0 && now-st.untilMs > 120_000 {
+		st.failures = 0
+	}
+	st.failures++
+	// 连续失败 2 次起触发指数退避冷却：10s -> 20s -> 40s -> 80s -> 120s
+	if st.failures >= 2 {
+		sec := 10 << min(st.failures-2, 4)
+		if sec > 120 {
+			sec = 120
+		}
+		st.untilMs = now + int64(sec)*1000
+	}
+}
+
+func (a *App) clearChannelCooldown(chID int64) {
+	if v, ok := a.chCool.Load(chID); ok {
+		st := v.(*cooldownState)
+		st.mu.Lock()
+		st.failures = 0
+		st.untilMs = 0
+		st.mu.Unlock()
+	}
+}
+
+func (a *App) isChannelCooling(chID int64) bool {
+	v, ok := a.chCool.Load(chID)
+	if !ok {
+		return false
+	}
+	st := v.(*cooldownState)
+	st.mu.Lock()
+	cooling := st.untilMs > nowMs()
+	st.mu.Unlock()
+	return cooling
+}
+
+func (a *App) prioritizeReadyChannels(list []*Channel) []*Channel {
+	if len(list) <= 1 {
+		return list
+	}
+	ready := make([]*Channel, 0, len(list))
+	var cooling []*Channel
+	for _, ch := range list {
+		if a.isChannelCooling(ch.ID) {
+			cooling = append(cooling, ch)
+		} else {
+			ready = append(ready, ch)
+		}
+	}
+	if len(cooling) == 0 || len(ready) == 0 {
+		return list
+	}
+	return append(ready, cooling...)
+}
+
+func keyCoolCacheKey(chID int64, key string) string {
+	return fmt.Sprintf("%d:%s", chID, key)
+}
+
+func (a *App) recordKeyCooldown(chID int64, key string, status int) {
+	if key == "" || !isKeyError(status) {
+		return
+	}
+	sec := int64(15)
+	if status == 401 || status == 403 {
+		sec = 60
+	}
+	a.keyCool.Store(keyCoolCacheKey(chID, key), nowMs()+sec*1000)
+}
+
+func (a *App) isKeyCooling(chID int64, key string) bool {
+	if key == "" {
+		return false
+	}
+	v, ok := a.keyCool.Load(keyCoolCacheKey(chID, key))
+	if !ok {
+		return false
+	}
+	until, _ := v.(int64)
+	if until <= nowMs() {
+		a.keyCool.Delete(keyCoolCacheKey(chID, key))
+		return false
+	}
+	return true
+}
+
+// forward 在单个渠道上转发；渠道配了多个 Key 时优先使用未冷却 Key 按轮询顺序逐个尝试
 func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, body []byte, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string) {
 	keys := ch.parsedKeys
 	if keys == nil {
@@ -736,18 +876,29 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *
 		keys = []string{""}
 	}
 	start := a.nextKeyIndex(ch.ID, len(keys))
-
+	ordered := make([]string, 0, len(keys))
+	var cooled []string
 	for i := 0; i < len(keys); i++ {
-		idx := (start + i) % len(keys)
-		h, ret, msg, status := a.forwardWithKey(w, r, rc, ch, keys[idx], body, isJSON, hasStreamOptions)
+		k := keys[(start+i)%len(keys)]
+		if len(keys) > 1 && a.isKeyCooling(ch.ID, k) {
+			cooled = append(cooled, k)
+		} else {
+			ordered = append(ordered, k)
+		}
+	}
+	ordered = append(ordered, cooled...)
+
+	for i, k := range ordered {
+		h, ret, msg, status := a.forwardWithKey(w, r, rc, ch, k, body, isJSON, hasStreamOptions)
 		if h {
 			return true, false, ""
 		}
+		a.recordKeyCooldown(ch.ID, k, status)
 		// 密钥级错误 + 还有别的 Key → 换 Key 再试，而不是直接切渠道
-		if len(keys) > 1 && isKeyError(status) && i < len(keys)-1 {
+		if len(ordered) > 1 && isKeyError(status) && i < len(ordered)-1 {
 			rc.retries++
 			if a.debug {
-				log.Printf("[relay] 渠道 %s 第 %d 个 Key 失败(%d)，切换下一个 Key", ch.Name, idx+1, status)
+				log.Printf("[relay] 渠道 %s 第 %d 个 Key 失败(%d)，切换下一个 Key", ch.Name, i+1, status)
 			}
 			continue
 		}
@@ -789,7 +940,8 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	useStreamUsage := false
 	needModelMap := isJSON && len(body) > 0 && rc.upstreamModel != "" && rc.upstreamModel != rc.model
 
-	if ch.Type == "anthropic" {
+	isNativeAnthropic := ch.Type == "anthropic" && strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/messages")
+	if ch.Type == "anthropic" && !isNativeAnthropic {
 		if rc.parsedObj == nil && len(body) > 0 {
 			var obj map[string]any
 			if err := json.Unmarshal(body, &obj); err != nil {
@@ -803,6 +955,27 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 		}
 		upBody = conv
 		upContentType = "application/json"
+	} else if isNativeAnthropic {
+		if needModelMap {
+			if rc.rawObj == nil {
+				var m map[string]json.RawMessage
+				if json.Unmarshal(body, &m) == nil {
+					rc.rawObj = m
+				}
+			}
+			if rc.rawObj != nil {
+				clone := make(map[string]json.RawMessage, len(rc.rawObj))
+				for k, v := range rc.rawObj {
+					clone[k] = v
+				}
+				if mb, err := json.Marshal(rc.upstreamModel); err == nil {
+					clone["model"] = mb
+				}
+				if b, err := json.Marshal(clone); err == nil {
+					upBody = b
+				}
+			}
+		}
 	} else {
 		needStreamUsage := stream && (ch.Type == "openai" || ch.Type == "azure") && isJSON && len(body) > 0 && !hasStreamOptions
 		if !needModelMap && needStreamUsage {
@@ -878,7 +1051,14 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 			req.Header.Set("api-key", key)
 		case "anthropic":
 			req.Header.Set("x-api-key", key)
-			req.Header.Set("anthropic-version", "2023-06-01")
+			ver := r.Header.Get("anthropic-version")
+			if ver == "" {
+				ver = "2023-06-01"
+			}
+			req.Header.Set("anthropic-version", ver)
+			if beta := r.Header.Get("anthropic-beta"); beta != "" {
+				req.Header.Set("anthropic-beta", beta)
+			}
 			if stream {
 				req.Header.Set("Accept", "text/event-stream")
 			}
@@ -948,7 +1128,7 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 			idleSec = 60
 		}
 		idleTimeout := time.Duration(idleSec) * time.Second
-		if ch.Type == "anthropic" {
+		if ch.Type == "anthropic" && !isNativeAnthropic {
 			h, ret, msg := a.streamAnthropic(w, resp, rc, cancel, idleTimeout)
 			return h, ret, msg, 0
 		}
@@ -963,7 +1143,7 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	}
 	b := respBuf.Bytes()
 
-	if ch.Type == "anthropic" {
+	if ch.Type == "anthropic" && !isNativeAnthropic {
 		converted, usage, cerr := convertFromAnthropic(b, rc.model)
 		if cerr == nil {
 			b = converted
@@ -990,10 +1170,18 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	return true, false, "", resp.StatusCode
 }
 
+func (a *App) isFailoverDisabled(status int) bool {
+	if fs := a.fastSet.Load(); fs != nil && fs.disableFailover != nil {
+		_, disabled := fs.disableFailover[status]
+		return disabled
+	}
+	return false
+}
+
 // writeUpstreamError 决定是重试下一个渠道 / 换 Key，还是把错误原样返回
 func (a *App) writeUpstreamError(w http.ResponseWriter, rc *relayCtx, ch *Channel, status int, body []byte) (bool, bool, string, int) {
 	msg := fmt.Sprintf("HTTP %d: %s", status, shortBody(body))
-	if isRetryableStatus(status) {
+	if !a.isFailoverDisabled(status) && isRetryableStatus(status) {
 		return false, true, msg, status
 	}
 	// 客户端错误（400/404/422 等）直接返回，换渠道也没用

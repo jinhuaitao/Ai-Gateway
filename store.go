@@ -286,6 +286,7 @@ func (a *App) refreshFastSettings() {
 		defaultMaxTokens: parseIntDefault(get("default_max_tokens"), 4096),
 		allowAdminRelay:  get("allow_admin_relay") == "1",
 		azureAPIVersion:  get("azure_api_version"),
+		disableFailover:  parseStatusSet(get("disable_failover_on")),
 	}
 	a.setMu.RUnlock()
 	a.fastSet.Store(fs)
@@ -297,6 +298,24 @@ func parseIntDefault(s string, def int) int {
 		return def
 	}
 	return n
+}
+
+func parseStatusSet(raw string) map[int]struct{} {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	out := make(map[int]struct{})
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == ';'
+	}) {
+		if code, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && code >= 400 && code <= 599 {
+			out[code] = struct{}{}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 var defaultSettings = map[string]string{
@@ -617,6 +636,7 @@ func (a *App) cachedEnabledChannels() ([]*Channel, error) {
 
 func (a *App) invalidateChannelCache() {
 	a.chCache.Store(nil)
+	a.modelsJSON.Store(nil)
 }
 
 func (a *App) ListChannels(onlyEnabled bool) ([]*Channel, error) {
@@ -680,6 +700,7 @@ func (a *App) SaveChannel(c *Channel) (*Channel, error) {
 		return nil, err
 	}
 	c.UpdatedAt = now
+	a.clearChannelCooldown(c.ID)
 	a.invalidateChannelCache()
 	return c, nil
 }
@@ -708,6 +729,7 @@ func (a *App) MarkChannelError(id int64, msg string) {
 }
 
 func (a *App) MarkChannelOK(id int64) {
+	a.clearChannelCooldown(id)
 	now := nowMs()
 	if v, ok := a.chOKMu.Load(id); ok {
 		if prev, _ := v.(int64); prev > 0 && now-prev < 5000 {
@@ -1317,14 +1339,15 @@ type HourStat struct {
 }
 
 type ChannelHealth struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	Enabled    bool   `json:"enabled"`
-	LastError  string `json:"last_error"`
-	LastUsedAt int64  `json:"last_used_at"`
-	Requests   int    `json:"requests"`
-	Errors     int    `json:"errors"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Enabled     bool   `json:"enabled"`
+	CoolingDown bool   `json:"cooling_down"`
+	LastError   string `json:"last_error"`
+	LastUsedAt  int64  `json:"last_used_at"`
+	Requests    int    `json:"requests"`
+	Errors      int    `json:"errors"`
 }
 
 func (a *App) queryAllSummaries(todayDate, yDate string) (today, yesterday, total Summary) {
@@ -1462,6 +1485,7 @@ func (a *App) Stats() (*StatsResult, error) {
 		var enabled int
 		if err := hrows2.Scan(&ch.ID, &ch.Name, &ch.Type, &enabled, &ch.LastError, &ch.LastUsedAt, &ch.Requests, &ch.Errors); err == nil {
 			ch.Enabled = enabled == 1
+			ch.CoolingDown = a.isChannelCooling(ch.ID)
 			res.Health = append(res.Health, ch)
 		}
 	}

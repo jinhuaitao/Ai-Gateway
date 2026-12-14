@@ -595,7 +595,7 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		rc.completionTokens = est.Tokens()
 	}
 	if rc.promptTokens == 0 {
-		rc.promptTokens = estimateTokens(rc.model)
+		rc.promptTokens = estimatePromptFromObj(rc.parsedObj)
 	}
 	rc.totalTokens = rc.promptTokens + rc.completionTokens
 	rc.usageFromUpstream = true
@@ -615,4 +615,23 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		rc.status = 200
 	}
 	return true, false, ""
+}
+
+// estimatePromptFromObj 在上游未返回 input_tokens 时，根据请求消息估算提示词 Token 数
+func estimatePromptFromObj(obj map[string]any) int {
+	if obj == nil {
+		return 0
+	}
+	var est tokenEstimator
+	if sys, ok := obj["system"].(string); ok {
+		est.AddString(sys)
+	}
+	if msgs, ok := obj["messages"].([]any); ok {
+		for _, raw := range msgs {
+			if m, ok := raw.(map[string]any); ok {
+				est.AddString(contentToText(m["content"]))
+			}
+		}
+	}
+	return est.Tokens()
 }

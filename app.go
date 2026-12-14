@@ -27,6 +27,7 @@ type fastSettings struct {
 	defaultMaxTokens int
 	allowAdminRelay  bool
 	azureAPIVersion  string
+	disableFailover  map[int]struct{}
 }
 
 type usageAcc struct {
@@ -53,10 +54,13 @@ type App struct {
 	started  time.Time
 	static   fs.FS
 
-	chLoadMu sync.Mutex
-	chCache  atomic.Pointer[channelSnapshot]
-	chOKMu   sync.Map // channelID -> int64 (last OK DB write ms)
-	chErrMu  sync.Map // channelID -> int64 (last Error DB write ms)
+	chLoadMu   sync.Mutex
+	chCache    atomic.Pointer[channelSnapshot]
+	modelsJSON atomic.Pointer[[]byte]
+	chOKMu     sync.Map // channelID -> int64 (last OK DB write ms)
+	chErrMu    sync.Map // channelID -> int64 (last Error DB write ms)
+	chCool     sync.Map // channelID -> *cooldownState
+	keyCool    sync.Map // "chID:key" -> int64 (cooldown until ms)
 	tokMu    sync.RWMutex
 	tokCache map[string]*Token
 	tokByID  map[int64]*Token
@@ -249,7 +253,12 @@ func (a *App) Routes(mux *http.ServeMux) {
 	// 中转接口
 	mux.HandleFunc("/v1/", a.handleRelay)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"status": "ok", "version": version, "uptime": int(time.Since(a.started).Seconds())})
+		writeJSON(w, 200, map[string]any{
+			"status":    "ok",
+			"version":   version,
+			"uptime":    int(time.Since(a.started).Seconds()),
+			"log_queue": len(a.logCh),
+		})
 	})
 
 	// 静态前端

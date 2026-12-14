@@ -905,8 +905,9 @@ var editableSettings = map[string]bool{
 	"header_timeout":     true,
 	"log_retention_days": true,
 	"allow_admin_relay":  true,
-	"default_max_tokens": true,
-	"azure_api_version":  true,
+	"default_max_tokens":  true,
+	"disable_failover_on": true,
+	"azure_api_version":   true,
 	"session_ttl_hours":  true,
 	"proxy_url":           true,
 	"domain":              true,
@@ -963,6 +964,21 @@ func (a *App) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			if err != nil || n < 1 || n > 128000 {
 				apiErr(w, 400, "默认最大 Token 需为 1-128000")
 				return
+			}
+		case "disable_failover_on":
+			if v != "" {
+				var codes []string
+				for _, p := range strings.FieldsFunc(v, func(r rune) bool {
+					return r == ',' || r == ' ' || r == ';'
+				}) {
+					code, err := strconv.Atoi(strings.TrimSpace(p))
+					if err != nil || code < 400 || code > 599 {
+						apiErr(w, 400, "禁止故障转移状态码需为 400-599 之间的整数（逗号分隔）")
+						return
+					}
+					codes = append(codes, strconv.Itoa(code))
+				}
+				v = strings.Join(codes, ",")
 			}
 		case "azure_api_version":
 			if v == "" {
