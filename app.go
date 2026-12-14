@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,8 +18,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/crypto/acme/autocert"
 )
 
 type fastSettings struct {
@@ -70,7 +69,8 @@ type App struct {
 	mainAddr       string
 	rootHandler    http.Handler
 	tlsMu          sync.Mutex
-	acmeMgr        *autocert.Manager
+	tlsCert        atomic.Pointer[tls.Certificate]
+	acmeChallenges sync.Map
 	httpsSrv       *http.Server
 	httpChalSrv    *http.Server
 	tlsLastErr     string
@@ -198,6 +198,7 @@ func (a *App) backgroundLoop(stop <-chan struct{}) {
 
 func (a *App) runMaintenance() {
 	a.CleanupSessions()
+	a.maybeRenewCert()
 	if days := a.SettingInt("log_retention_days", 30); days > 0 {
 		cutoff := nowMs() - int64(days)*86400000
 		if n, err := a.DeleteLogsBefore(cutoff); err == nil && n > 0 {
