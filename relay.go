@@ -120,6 +120,7 @@ type relayCtx struct {
 	path              string
 	ip                string
 	usageFromUpstream bool
+	rawObj            map[string]json.RawMessage
 	parsedObj         map[string]any
 }
 
@@ -142,26 +143,52 @@ func (rc *relayCtx) finish(a *App) {
 	if status == 0 {
 		status = 200
 	}
-	a.InsertLog(&LogEntry{
-		CreatedAt:        rc.start.UnixMilli(),
-		TokenID:          tokID,
-		TokenName:        name,
-		ChannelID:        chID,
-		ChannelName:      chName,
-		Model:            rc.model,
-		UpstreamModel:    rc.upstreamModel,
-		PromptTokens:     rc.promptTokens,
-		CompletionTokens: rc.completionTokens,
-		TotalTokens:      rc.totalTokens,
-		LatencyMs:        latency,
-		FirstByteMs:      int(rc.firstByte),
-		Status:           status,
-		Stream:           rc.stream,
-		Retries:          rc.retries,
-		ClientIP:         rc.ip,
-		Path:             rc.path,
-		Error:            truncate(rc.errMsg, 500),
-	})
+	le := getLogEntry()
+	le.CreatedAt = rc.start.UnixMilli()
+	le.TokenID = tokID
+	le.TokenName = name
+	le.ChannelID = chID
+	le.ChannelName = chName
+	le.Model = rc.model
+	le.UpstreamModel = rc.upstreamModel
+	le.PromptTokens = rc.promptTokens
+	le.CompletionTokens = rc.completionTokens
+	le.TotalTokens = rc.totalTokens
+	le.LatencyMs = latency
+	le.FirstByteMs = int(rc.firstByte)
+	le.Status = status
+	le.Stream = rc.stream
+	le.Retries = rc.retries
+	le.ClientIP = rc.ip
+	le.Path = rc.path
+	le.Error = truncate(rc.errMsg, 500)
+	a.InsertLog(le)
+}
+
+var respBufPool = sync.Pool{
+	New: func() any { return new(bytes.Buffer) },
+}
+
+func getRespBuf(contentLen, limit int64) *bytes.Buffer {
+	b := respBufPool.Get().(*bytes.Buffer)
+	b.Reset()
+	if contentLen > 0 {
+		n := contentLen
+		if n > limit {
+			n = limit
+		}
+		if b.Cap() < int(n) {
+			b.Grow(int(n))
+		}
+	}
+	return b
+}
+
+func putRespBuf(b *bytes.Buffer) {
+	if b.Cap() <= 4<<20 { // 超过 4MB 的大 buffer 不放回池中，避免常驻内存
+		b.Reset()
+		respBufPool.Put(b)
+	}
 }
 
 // readBodyLimit 按 Content-Length 预分配读取请求/响应体，减少反复扩容拷贝
@@ -222,12 +249,16 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 仅解析顶层 JSON 键值，避免在透传路径反序列化整个 messages/tools 树
-	var rawObj map[string]json.RawMessage
+	// 仅提取 model / stream / stream_options 三个字段，零 map 分配完成校验与元数据提取
+	var meta struct {
+		Model         string          `json:"model"`
+		Stream        bool            `json:"stream"`
+		StreamOptions json.RawMessage `json:"stream_options"`
+	}
 	trimmed := bytes.TrimLeft(body, " \t\r\n")
 	isJSON := strings.Contains(r.Header.Get("Content-Type"), "json") || (len(trimmed) > 0 && trimmed[0] == '{')
 	if isJSON && len(body) > 0 {
-		if err := json.Unmarshal(body, &rawObj); err != nil {
+		if err := json.Unmarshal(body, &meta); err != nil {
 			rc.status = 400
 			rc.errMsg = "请求体不是合法的 JSON"
 			rc.finish(a)
@@ -235,16 +266,9 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hasStreamOptions := false
-	if rawObj != nil {
-		if mRaw, ok := rawObj["model"]; ok {
-			_ = json.Unmarshal(mRaw, &rc.model)
-		}
-		if sRaw, ok := rawObj["stream"]; ok {
-			_ = json.Unmarshal(sRaw, &rc.stream)
-		}
-		_, hasStreamOptions = rawObj["stream_options"]
-	}
+	rc.model = meta.Model
+	rc.stream = meta.Stream
+	hasStreamOptions := len(meta.StreamOptions) > 0
 	if rc.model == "" {
 		rc.model = r.URL.Query().Get("model")
 	}
@@ -305,7 +329,7 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 		rc.errMsg = ""
 		rc.stream = initStream
 
-		handled, retryable, emsg := a.forward(w, r, rc, ch, body, rawObj, isJSON, hasStreamOptions)
+		handled, retryable, emsg := a.forward(w, r, rc, ch, body, isJSON, hasStreamOptions)
 		if handled {
 			rc.finish(a)
 			return
@@ -499,22 +523,30 @@ func mappingKeys(ch *Channel) []string {
 // channelSupportsModel 判断渠道能否处理某个对外模型名
 // 支持三种来源：模型列表精确/通配匹配、模型映射的左侧键、列表留空表示全部
 func channelSupportsModel(ch *Channel, model string) bool {
-	if ch.parsedModels != nil {
-		if len(ch.parsedModels) > 0 && matchModelSlice(ch.parsedModels, model) {
+	if ch.exactModels != nil {
+		if ch.acceptsAll {
 			return true
 		}
-	} else if ms := strings.TrimSpace(ch.Models); ms != "" && matchModelList(ms, model) {
+		if _, ok := ch.exactModels[model]; ok {
+			return true
+		}
+		for _, p := range ch.prefixModels {
+			if strings.HasPrefix(model, p) {
+				return true
+			}
+		}
+		return false
+	}
+	if ms := strings.TrimSpace(ch.Models); ms != "" && matchModelList(ms, model) {
 		return true
 	}
-
 	keys := mappingKeys(ch)
 	for _, k := range keys {
 		if k == model {
 			return true
 		}
 	}
-	if len(ch.parsedModels) == 0 && strings.TrimSpace(ch.Models) == "" {
-		// 列表留空：配了映射就只认映射里的名字，否则视为接受全部模型
+	if strings.TrimSpace(ch.Models) == "" {
 		return len(keys) == 0
 	}
 	return false
@@ -555,21 +587,49 @@ func channelSupportsPath(ch *Channel, path string) bool {
 	}
 }
 
-// candidates 返回按优先级/权重排好序的候选渠道
+// candidates 返回按优先级/权重排好序的候选渠道（精确模型 O(1) 索引 + 通配合并）
 func (a *App) candidates(model, path string) []*Channel {
-	list, err := a.cachedEnabledChannels()
+	snap, err := a.cachedChannelSnapshot()
 	if err != nil {
 		return nil
 	}
-	matched := make([]*Channel, 0, len(list))
-	for _, ch := range list {
-		if !channelSupportsPath(ch, path) {
-			continue
+	if model == "" {
+		matched := make([]*Channel, 0, len(snap.all))
+		for _, ch := range snap.all {
+			if channelSupportsPath(ch, path) {
+				matched = append(matched, ch)
+			}
 		}
-		if model != "" && !channelSupportsModel(ch, model) {
-			continue
+		return weightedOrder(matched)
+	}
+
+	exact := snap.byModelExact[model]
+	wild := snap.wildcard
+	matched := make([]*Channel, 0, len(exact)+len(wild))
+	i, j := 0, 0
+	// exact 和 wild 均已按 priority DESC, id ASC 预排序，双指针归并保持有序
+	for i < len(exact) || j < len(wild) {
+		useExact := false
+		if i < len(exact) && j < len(wild) {
+			if exact[i].Priority > wild[j].Priority || (exact[i].Priority == wild[j].Priority && exact[i].ID < wild[j].ID) {
+				useExact = true
+			}
+		} else if i < len(exact) {
+			useExact = true
 		}
-		matched = append(matched, ch)
+		if useExact {
+			ch := exact[i]
+			i++
+			if channelSupportsPath(ch, path) {
+				matched = append(matched, ch)
+			}
+		} else {
+			ch := wild[j]
+			j++
+			if channelSupportsPath(ch, path) && channelSupportsModel(ch, model) {
+				matched = append(matched, ch)
+			}
+		}
 	}
 	return weightedOrder(matched)
 }
@@ -666,7 +726,7 @@ func isKeyError(status int) bool {
 }
 
 // forward 在单个渠道上转发；渠道配了多个 Key 时按轮询顺序逐个尝试
-func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, body []byte, rawObj map[string]json.RawMessage, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string) {
+func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, body []byte, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string) {
 	keys := ch.parsedKeys
 	if keys == nil {
 		keys = splitKeys(ch.APIKey)
@@ -678,7 +738,7 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *
 
 	for i := 0; i < len(keys); i++ {
 		idx := (start + i) % len(keys)
-		h, ret, msg, status := a.forwardWithKey(w, r, rc, ch, keys[idx], body, rawObj, isJSON, hasStreamOptions)
+		h, ret, msg, status := a.forwardWithKey(w, r, rc, ch, keys[idx], body, isJSON, hasStreamOptions)
 		if h {
 			return true, false, ""
 		}
@@ -697,7 +757,24 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *
 
 var streamOptionsUsageJSON = json.RawMessage(`{"include_usage":true}`)
 
-func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, key string, body []byte, rawObj map[string]json.RawMessage, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string, status int) {
+// spliceStreamOptions 在不反序列化整包 JSON 的前提下向顶层 JSON 对象末尾注入 stream_options
+func spliceStreamOptions(body []byte) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < 3 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return nil, false
+	}
+	inner := bytes.TrimSpace(trimmed[1 : len(trimmed)-1])
+	if len(inner) == 0 {
+		return nil, false
+	}
+	const suffix = `,"stream_options":{"include_usage":true}}`
+	out := make([]byte, 0, len(trimmed)-1+len(suffix))
+	out = append(out, trimmed[:len(trimmed)-1]...)
+	out = append(out, suffix...)
+	return out, true
+}
+
+func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCtx, ch *Channel, key string, body []byte, isJSON, hasStreamOptions bool) (handled, retryable bool, errMsg string, status int) {
 	timeout := ch.Timeout
 	if timeout <= 0 {
 		timeout = a.SettingInt("request_timeout", 300)
@@ -709,7 +786,7 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	var upContentType = r.Header.Get("Content-Type")
 	stream := rc.stream
 	useStreamUsage := false
-	needModelMap := isJSON && rawObj != nil && rc.upstreamModel != "" && rc.upstreamModel != rc.model
+	needModelMap := isJSON && len(body) > 0 && rc.upstreamModel != "" && rc.upstreamModel != rc.model
 
 	if ch.Type == "anthropic" {
 		if rc.parsedObj == nil && len(body) > 0 {
@@ -726,33 +803,44 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 		upBody = conv
 		upContentType = "application/json"
 	} else {
-		needStreamUsage := stream && (ch.Type == "openai" || ch.Type == "azure") && rawObj != nil && !hasStreamOptions
-		if needModelMap || needStreamUsage {
-			clone := make(map[string]json.RawMessage, len(rawObj)+1)
-			for k, v := range rawObj {
-				clone[k] = v
+		needStreamUsage := stream && (ch.Type == "openai" || ch.Type == "azure") && isJSON && len(body) > 0 && !hasStreamOptions
+		if !needModelMap && needStreamUsage {
+			if spliced, ok := spliceStreamOptions(body); ok {
+				upBody = spliced
+				useStreamUsage = true
 			}
-			if needModelMap {
+		} else if needModelMap {
+			if rc.rawObj == nil {
+				var m map[string]json.RawMessage
+				if json.Unmarshal(body, &m) == nil {
+					rc.rawObj = m
+				}
+			}
+			if rc.rawObj != nil {
+				clone := make(map[string]json.RawMessage, len(rc.rawObj)+1)
+				for k, v := range rc.rawObj {
+					clone[k] = v
+				}
 				if mb, err := json.Marshal(rc.upstreamModel); err == nil {
 					clone["model"] = mb
 				}
-			}
-			if needStreamUsage {
-				clone["stream_options"] = streamOptionsUsageJSON
-			}
-			if b, err := json.Marshal(clone); err == nil {
-				upBody = b
-				useStreamUsage = needStreamUsage
+				if needStreamUsage {
+					clone["stream_options"] = streamOptionsUsageJSON
+				}
+				if b, err := json.Marshal(clone); err == nil {
+					upBody = b
+					useStreamUsage = needStreamUsage
+				}
 			}
 		}
 	}
 
 	buildBaseBody := func() []byte {
-		if !needModelMap {
+		if !needModelMap || rc.rawObj == nil {
 			return body
 		}
-		clone := make(map[string]json.RawMessage, len(rawObj))
-		for k, v := range rawObj {
+		clone := make(map[string]json.RawMessage, len(rc.rawObj))
+		for k, v := range rc.rawObj {
 			clone[k] = v
 		}
 		if mb, err := json.Marshal(rc.upstreamModel); err == nil {
@@ -862,10 +950,12 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 		return h, ret, msg, 0
 	}
 
-	b, err := readBodyLimit(resp.Body, resp.ContentLength, 64<<20)
-	if err != nil {
+	respBuf := getRespBuf(resp.ContentLength, 64<<20)
+	defer putRespBuf(respBuf)
+	if _, err := io.Copy(respBuf, io.LimitReader(resp.Body, 64<<20)); err != nil {
 		return false, true, "读取上游响应失败: " + err.Error(), 0
 	}
+	b := respBuf.Bytes()
 
 	if ch.Type == "anthropic" {
 		converted, usage, cerr := convertFromAnthropic(b, rc.model)
@@ -1015,11 +1105,57 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 	return true, false, ""
 }
 
-// parseStreamChunk 从 SSE 数据块中提取 usage 与正文，用于计费
+var (
+	sseContentKey   = []byte(`"content"`)
+	sseReasoningKey = []byte(`"reasoning_content"`)
+	sseTextKey      = []byte(`"text"`)
+)
+
+// extractJSONStringAfter 零分配提取 JSON 键后的字符串值（用于流式 Token 兜底估算）
+func extractJSONStringAfter(payload, key []byte, dst *strings.Builder) {
+	idx := bytes.Index(payload, key)
+	if idx < 0 {
+		return
+	}
+	rest := payload[idx+len(key):]
+	i := 0
+	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+		i++
+	}
+	if i >= len(rest) || rest[i] != ':' {
+		return
+	}
+	i++
+	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+		i++
+	}
+	if i >= len(rest) || rest[i] != '"' {
+		return
+	}
+	i++
+	start := i
+	for i < len(rest) {
+		c := rest[i]
+		if c == '\\' {
+			i += 2
+			continue
+		}
+		if c == '"' {
+			dst.Write(rest[start:i])
+			return
+		}
+		i++
+	}
+}
+
+// parseStreamChunk 从 SSE 数据块中提取 usage 与正文，仅在含 usage 时执行 JSON 反序列化
 func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Builder) {
-	hasUsage := bytes.Contains(payload, usageKeyBytes)
-	// 若已拿到上游 usage，且本帧不包含 usage，则直接跳过 JSON 反序列化
-	if rc.usageFromUpstream && !hasUsage {
+	if !bytes.Contains(payload, usageKeyBytes) {
+		if !rc.usageFromUpstream && content.Len() < 1<<20 {
+			extractJSONStringAfter(payload, sseContentKey, content)
+			extractJSONStringAfter(payload, sseReasoningKey, content)
+			extractJSONStringAfter(payload, sseTextKey, content)
+		}
 		return
 	}
 	var obj struct {
@@ -1030,41 +1166,25 @@ func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Bu
 			InputTokens      int `json:"input_tokens"`
 			OutputTokens     int `json:"output_tokens"`
 		} `json:"usage"`
-		Choices []struct {
-			Delta struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
-			} `json:"delta"`
-			Text string `json:"text"`
-		} `json:"choices"`
 	}
-	if err := json.Unmarshal(payload, &obj); err != nil {
+	if err := json.Unmarshal(payload, &obj); err != nil || obj.Usage == nil {
 		return
 	}
-	if obj.Usage != nil {
-		p, c := obj.Usage.PromptTokens, obj.Usage.CompletionTokens
-		if p == 0 {
-			p = obj.Usage.InputTokens
-		}
-		if c == 0 {
-			c = obj.Usage.OutputTokens
-		}
-		if p > 0 || c > 0 {
-			rc.promptTokens = p
-			rc.completionTokens = c
-			rc.totalTokens = obj.Usage.TotalTokens
-			if rc.totalTokens == 0 {
-				rc.totalTokens = p + c
-			}
-			rc.usageFromUpstream = true
-		}
+	p, c := obj.Usage.PromptTokens, obj.Usage.CompletionTokens
+	if p == 0 {
+		p = obj.Usage.InputTokens
 	}
-	if !rc.usageFromUpstream && content.Len() < 1<<20 {
-		for _, ch := range obj.Choices {
-			content.WriteString(ch.Delta.Content)
-			content.WriteString(ch.Delta.ReasoningContent)
-			content.WriteString(ch.Text)
+	if c == 0 {
+		c = obj.Usage.OutputTokens
+	}
+	if p > 0 || c > 0 {
+		rc.promptTokens = p
+		rc.completionTokens = c
+		rc.totalTokens = obj.Usage.TotalTokens
+		if rc.totalTokens == 0 {
+			rc.totalTokens = p + c
 		}
+		rc.usageFromUpstream = true
 	}
 }
 
@@ -1191,7 +1311,10 @@ func estimateTokens(s string) int {
 // ---------- 上游地址 ----------
 
 func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string, error) {
-	base := strings.TrimRight(ch.BaseURL, "/")
+	base := ch.cleanBaseURL
+	if base == "" {
+		base = strings.TrimRight(ch.BaseURL, "/")
+	}
 	p := reqPath
 	if i := strings.Index(p, "?"); i >= 0 {
 		p = p[:i]
@@ -1199,13 +1322,17 @@ func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string,
 
 	switch ch.Type {
 	case "anthropic":
-		if strings.HasSuffix(base, "/v1") {
+		if ch.isV1Base || (ch.cleanBaseURL == "" && strings.HasSuffix(base, "/v1")) {
 			return base + "/messages", nil
 		}
 		return base + "/v1/messages", nil
 
 	case "azure":
-		base = strings.TrimSuffix(base, "/openai")
+		if ch.cleanAzureBase != "" {
+			base = ch.cleanAzureBase
+		} else {
+			base = strings.TrimSuffix(base, "/openai")
+		}
 		ver := ch.APIVersion
 		if ver == "" {
 			ver = azureVersion
@@ -1224,7 +1351,7 @@ func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string,
 		return base + p, nil
 
 	default:
-		if strings.HasSuffix(base, "/v1") && strings.HasPrefix(p, "/v1/") {
+		if (ch.isV1Base || (ch.cleanBaseURL == "" && strings.HasSuffix(base, "/v1"))) && strings.HasPrefix(p, "/v1/") {
 			p = strings.TrimPrefix(p, "/v1")
 		}
 		if !strings.HasPrefix(p, "/") {
@@ -1237,11 +1364,11 @@ func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string,
 func applyChannelHeaders(req *http.Request, ch *Channel) {
 	if ch.parsedHeaders != nil {
 		for k, v := range ch.parsedHeaders {
-			if strings.EqualFold(k, "Host") {
+			if k == "Host" {
 				req.Host = v
 				continue
 			}
-			req.Header.Set(k, v)
+			req.Header[k] = []string{v}
 		}
 		return
 	}

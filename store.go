@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -43,11 +45,17 @@ type Channel struct {
 	CreatedAt    int64  `json:"created_at"`
 	UpdatedAt    int64  `json:"updated_at"`
 
-	parsedModels  []string
-	parsedMap     map[string]string
-	parsedMapKeys []string
-	parsedKeys    []string
-	parsedHeaders map[string]string
+	parsedModels   []string
+	parsedMap      map[string]string
+	parsedMapKeys  []string
+	parsedKeys     []string
+	parsedHeaders  map[string]string
+	exactModels    map[string]struct{}
+	prefixModels   []string
+	acceptsAll     bool
+	cleanBaseURL   string
+	cleanAzureBase string
+	isV1Base       bool
 }
 
 type Token struct {
@@ -498,7 +506,17 @@ func scanChannel(sc interface{ Scan(...any) error }) (*Channel, error) {
 	return c, nil
 }
 
+type channelSnapshot struct {
+	all          []*Channel
+	byModelExact map[string][]*Channel
+	wildcard     []*Channel
+}
+
 func prepareChannel(c *Channel) {
+	c.cleanBaseURL = strings.TrimRight(c.BaseURL, "/")
+	c.cleanAzureBase = strings.TrimSuffix(c.cleanBaseURL, "/openai")
+	c.isV1Base = strings.HasSuffix(c.cleanBaseURL, "/v1")
+
 	c.parsedModels = splitModels(c.Models)
 	c.parsedKeys = splitKeys(c.APIKey)
 	if c.ModelMapping != "" {
@@ -515,29 +533,81 @@ func prepareChannel(c *Channel) {
 	if c.ExtraHeaders != "" {
 		var h map[string]string
 		if json.Unmarshal([]byte(c.ExtraHeaders), &h) == nil && len(h) > 0 {
-			c.parsedHeaders = h
+			canon := make(map[string]string, len(h))
+			for k, v := range h {
+				if strings.EqualFold(k, "Host") {
+					canon["Host"] = v
+				} else {
+					canon[http.CanonicalHeaderKey(k)] = v
+				}
+			}
+			c.parsedHeaders = canon
 		}
 	}
+
+	exact := make(map[string]struct{}, len(c.parsedModels)+len(c.parsedMapKeys))
+	var prefixes []string
+	for _, p := range c.parsedModels {
+		if p == "" {
+			continue
+		}
+		if p == "*" {
+			c.acceptsAll = true
+		} else if strings.HasSuffix(p, "*") {
+			prefixes = append(prefixes, strings.TrimSuffix(p, "*"))
+		} else {
+			exact[p] = struct{}{}
+		}
+	}
+	for _, k := range c.parsedMapKeys {
+		if k != "" {
+			exact[k] = struct{}{}
+		}
+	}
+	if len(c.parsedModels) == 0 && len(c.parsedMapKeys) == 0 {
+		c.acceptsAll = true
+	}
+	c.exactModels = exact
+	c.prefixModels = prefixes
 }
 
-func (a *App) cachedEnabledChannels() ([]*Channel, error) {
+func (a *App) cachedChannelSnapshot() (*channelSnapshot, error) {
 	if p := a.chCache.Load(); p != nil {
-		return *p, nil
+		return p, nil
 	}
 	a.chLoadMu.Lock()
 	defer a.chLoadMu.Unlock()
 	if p := a.chCache.Load(); p != nil {
-		return *p, nil
+		return p, nil
 	}
 	list, err := a.ListChannels(true)
 	if err != nil {
 		return nil, err
 	}
+	snap := &channelSnapshot{
+		all:          list,
+		byModelExact: make(map[string][]*Channel),
+	}
 	for _, c := range list {
 		prepareChannel(c)
+		if c.acceptsAll || len(c.prefixModels) > 0 {
+			snap.wildcard = append(snap.wildcard, c)
+		} else {
+			for m := range c.exactModels {
+				snap.byModelExact[m] = append(snap.byModelExact[m], c)
+			}
+		}
 	}
-	a.chCache.Store(&list)
-	return list, nil
+	a.chCache.Store(snap)
+	return snap, nil
+}
+
+func (a *App) cachedEnabledChannels() ([]*Channel, error) {
+	snap, err := a.cachedChannelSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	return snap.all, nil
 }
 
 func (a *App) invalidateChannelCache() {
@@ -897,6 +967,21 @@ const upsertDailyStatSQL = `INSERT INTO stats_daily(date,requests,tokens,errors,
 		latency_sum = latency_sum + excluded.latency_sum,
 		ok_count = ok_count + excluded.ok_count`
 
+var logEntryPool = sync.Pool{
+	New: func() any { return &LogEntry{} },
+}
+
+func getLogEntry() *LogEntry {
+	l := logEntryPool.Get().(*LogEntry)
+	*l = LogEntry{}
+	return l
+}
+
+func putLogEntry(l *LogEntry) {
+	*l = LogEntry{}
+	logEntryPool.Put(l)
+}
+
 func (a *App) InsertLog(l *LogEntry) {
 	if a.logCh != nil {
 		select {
@@ -912,13 +997,17 @@ func (a *App) logWriterLoop() {
 	defer close(a.logDone)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
-	batch := make([]*LogEntry, 0, 64)
+	batch := make([]*LogEntry, 0, 128)
 	ticks := 0
 	flush := func() {
 		if len(batch) == 0 {
 			return
 		}
 		a.insertLogBatch(batch)
+		for i, l := range batch {
+			putLogEntry(l)
+			batch[i] = nil
+		}
 		batch = batch[:0]
 	}
 	for {
@@ -930,7 +1019,7 @@ func (a *App) logWriterLoop() {
 				return
 			}
 			batch = append(batch, l)
-			if len(batch) >= 64 {
+			if len(batch) >= 128 {
 				flush()
 			}
 		case <-ticker.C:

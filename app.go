@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ type App struct {
 	static   fs.FS
 
 	chLoadMu sync.Mutex
-	chCache  atomic.Pointer[[]*Channel]
+	chCache  atomic.Pointer[channelSnapshot]
 	chOKMu   sync.Map // channelID -> int64 (last OK DB write ms)
 	chErrMu  sync.Map // channelID -> int64 (last Error DB write ms)
 	tokMu    sync.RWMutex
@@ -65,6 +66,11 @@ type App struct {
 	logDone  chan struct{}
 }
 
+func hasProxyEnv() bool {
+	return os.Getenv("HTTP_PROXY") != "" || os.Getenv("HTTPS_PROXY") != "" ||
+		os.Getenv("http_proxy") != "" || os.Getenv("https_proxy") != ""
+}
+
 func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
 	if headerTimeout <= 0 {
 		headerTimeout = 60 * time.Second
@@ -75,6 +81,8 @@ func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
+		WriteBufferSize:       64 * 1024,
+		ReadBufferSize:        64 * 1024,
 		ForceAttemptHTTP2:     true,
 		// 响应头超时：上游连上却迟迟不发头时尽快失败，触发切渠道重试。
 		// 只约束「等响应头」阶段，不影响流式正文的长时间传输。
@@ -88,7 +96,7 @@ func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
 		if u, err := url.Parse(proxy); err == nil {
 			tr.Proxy = http.ProxyURL(u)
 		}
-	} else {
+	} else if hasProxyEnv() {
 		tr.Proxy = http.ProxyFromEnvironment
 	}
 	// 不设总超时：流式响应需要长时间保持，由单请求 context 控制
@@ -140,7 +148,7 @@ func NewApp(dataDir string, debug bool) (*App, error) {
 		tokCache: map[string]*Token{},
 		tokByID:  map[int64]*Token{},
 		sessMap:  map[string]cachedSession{},
-		logCh:    make(chan *LogEntry, 4096),
+		logCh:    make(chan *LogEntry, 16384),
 		logDone:  make(chan struct{}),
 	}
 	a.loadSettings()
