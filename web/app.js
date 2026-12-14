@@ -2924,7 +2924,8 @@ async function loadModels() {
   if (!sel) return;
   sel.innerHTML = '<option value="">加载中...</option>';
   try {
-    const res = await fetch('/v1/models', { headers: { Authorization: 'Bearer ' + pgTokenKey() } });
+    const key = pgTokenKey();
+    const res = await fetch('/v1/models', key ? { headers: { Authorization: 'Bearer ' + key } } : {});
     const data = await res.json();
     const list = (data.data || []).map(m => m.id);
     S.play.models = list;
@@ -3058,7 +3059,7 @@ async function pgSend(isRegen = false) {
     const res = await fetch('/v1/chat/completions', {
       method: 'POST',
       signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + pgTokenKey() },
+      headers: Object.assign({ 'Content-Type': 'application/json' }, pgTokenKey() ? { Authorization: 'Bearer ' + pgTokenKey() } : {}),
       body: JSON.stringify({
         model: S.play.model,
         messages,

@@ -200,9 +200,9 @@ func TestAuthRelayAPIKeyHeader(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	req.Header.Set("api-key", tok.Key)
-	got, msg := app.authRelay(req)
-	if got == nil || got.ID != tok.ID {
-		t.Fatalf("api-key 请求头鉴权失败: got=%v msg=%s", got, msg)
+	got, hasKey, msg := app.authRelay(req)
+	if !hasKey || got == nil || got.ID != tok.ID {
+		t.Fatalf("api-key 请求头鉴权失败: got=%v hasKey=%v msg=%s", got, hasKey, msg)
 	}
 }
 
@@ -285,5 +285,26 @@ func TestStatsSinglePassAndCache(t *testing.T) {
 	}
 	if len(st.Health) != 1 || st.Health[0].Requests != 1 {
 		t.Fatalf("Stats 渠道健康度异常: %+v", st.Health)
+	}
+}
+
+func TestMissingAPIKeyNotLogged(t *testing.T) {
+	app := newTestApp(t)
+	mux := http.NewServeMux()
+	app.Routes(mux)
+
+	// 无 Key 访问 /v1/chat/completions 应返回 401，但不应污染日志表
+	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewReader([]byte(`{"model":"gpt-4o"}`)))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatalf("无 Key 请求应返回 401，实际: %d", rec.Code)
+	}
+	_, total, err := app.QueryLogs(LogQuery{Page: 1, Size: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 0 {
+		t.Fatalf("无 Key 探测请求不应记入日志，实际日志数: %d", total)
 	}
 }

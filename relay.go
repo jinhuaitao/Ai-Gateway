@@ -249,11 +249,18 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 	defer putRelayCtx(rc)
 
 	// 鉴权：下游令牌，或（可选的）管理员会话
-	tok, errMsg := a.authRelay(r)
+	tok, hasKey, errMsg := a.authRelay(r)
 	if tok == nil {
-		rc.status = 401
-		rc.errMsg = errMsg
-		rc.finish(a)
+		// 仅在请求确实携带了无效密钥且非 /v1/models、非根路径探测时记入调用日志，
+		// 避免浏览器访问、爬虫扫描、健康探测等无 Key 请求自动污染错误日志与统计。
+		trimmedPath := strings.TrimRight(r.URL.Path, "/")
+		isModelsReq := r.Method == http.MethodGet && strings.HasSuffix(trimmedPath, "/models")
+		isRootProbe := trimmedPath == "/v1"
+		if hasKey && !isModelsReq && !isRootProbe {
+			rc.status = 401
+			rc.errMsg = errMsg
+			rc.finish(a)
+		}
 		openaiErr(w, 401, "invalid_request_error", errMsg)
 		return
 	}
@@ -387,8 +394,8 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 	openaiErr(w, lastStatus, "upstream_error", "所有渠道均失败："+lastErr)
 }
 
-// authRelay 解析下游令牌
-func (a *App) authRelay(r *http.Request) (*Token, string) {
+// authRelay 解析下游令牌，同时返回请求是否携带了密钥
+func (a *App) authRelay(r *http.Request) (*Token, bool, string) {
 	h := r.Header.Get("Authorization")
 	key := ""
 	if strings.HasPrefix(h, "Bearer ") {
@@ -412,27 +419,27 @@ func (a *App) authRelay(r *http.Request) (*Token, string) {
 		// 允许管理员会话直接调用（便于调试）
 		if allowAdmin() {
 			if u := a.currentUser(r); u != nil {
-				return &Token{ID: 0, Name: "管理员:" + u.Username, Enabled: true}, ""
+				return &Token{ID: 0, Name: "管理员:" + u.Username, Enabled: true}, false, ""
 			}
 		}
-		return nil, "缺少 API Key，请在请求头中携带 Authorization: Bearer sk-xxxx"
+		return nil, false, "缺少 API Key，请在请求头中携带 Authorization: Bearer sk-xxxx"
 	}
 	if !strings.HasPrefix(key, "sk-") {
 		if allowAdmin() {
 			if u := a.currentUser(r); u != nil {
-				return &Token{ID: 0, Name: "管理员:" + u.Username, Enabled: true}, ""
+				return &Token{ID: 0, Name: "管理员:" + u.Username, Enabled: true}, true, ""
 			}
 		}
-		return nil, "API Key 格式不正确，应以 sk- 开头"
+		return nil, true, "API Key 格式不正确，应以 sk- 开头"
 	}
 	t, err := a.GetTokenByKey(key)
 	if err != nil {
-		return nil, "查询令牌失败"
+		return nil, true, "查询令牌失败"
 	}
 	if t == nil {
-		return nil, "无效的 API Key"
+		return nil, true, "无效的 API Key"
 	}
-	return t, ""
+	return t, true, ""
 }
 
 func (a *App) checkToken(t *Token, model string) (string, int) {
