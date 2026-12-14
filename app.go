@@ -60,7 +60,10 @@ type App struct {
 	chOKMu     sync.Map // channelID -> int64 (last OK DB write ms)
 	chErrMu    sync.Map // channelID -> int64 (last Error DB write ms)
 	chCool     sync.Map // channelID -> *cooldownState
-	keyCool    sync.Map // "chID:key" -> int64 (cooldown until ms)
+	keyCool    sync.Map // keyCoolID -> int64 (cooldown until ms)
+	statsMu    sync.Mutex
+	statsCache *StatsResult
+	statsAt    int64
 	tokMu    sync.RWMutex
 	tokCache map[string]*Token
 	tokByID  map[int64]*Token
@@ -210,6 +213,7 @@ func (a *App) runMaintenance() {
 		}
 	}
 	a.limiter.gc()
+	gcLoginAttempts()
 }
 
 // ---------- 路由 ----------
@@ -231,6 +235,7 @@ func (a *App) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/admin/channels/{id}", a.authed(a.handleDeleteChannel))
 	mux.HandleFunc("POST /api/admin/channels/{id}/test", a.authed(a.handleTestChannel))
 	mux.HandleFunc("POST /api/admin/channels/{id}/toggle", a.authed(a.handleToggleChannel))
+	mux.HandleFunc("POST /api/admin/channels/{id}/reset-cooldown", a.authed(a.handleResetChannelCooldown))
 	mux.HandleFunc("POST /api/admin/channels/test-all", a.authed(a.handleTestAllChannels))
 	mux.HandleFunc("POST /api/admin/channels/probe", a.authed(a.handleProbeChannel))
 	mux.HandleFunc("POST /api/admin/route-test", a.authed(a.handleRouteTest))
@@ -287,6 +292,7 @@ func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Write(data)
 		return
 	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
 	switch {
 	case strings.HasSuffix(p, ".html"):
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -302,7 +308,6 @@ func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(p, ".ico"):
 		w.Header().Set("Content-Type", "image/x-icon")
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
 	if len(data) >= 512 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") &&
 		(strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".css") || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".svg")) {
 		w.Header().Set("Content-Encoding", "gzip")
@@ -352,6 +357,10 @@ func (s *statusWriter) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter {
+	return s.ResponseWriter
 }
 
 func withRecover(next http.Handler) http.Handler {

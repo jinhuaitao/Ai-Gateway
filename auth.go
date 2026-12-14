@@ -202,6 +202,17 @@ func resetAttempts(ip string) {
 	attemptMu.Unlock()
 }
 
+func gcLoginAttempts() {
+	now := time.Now()
+	attemptMu.Lock()
+	for ip, b := range attemptMap {
+		if now.After(b.reset) {
+			delete(attemptMap, ip)
+		}
+	}
+	attemptMu.Unlock()
+}
+
 // ---------- 处理函数 ----------
 
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {

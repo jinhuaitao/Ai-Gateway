@@ -207,18 +207,25 @@ func putRespBuf(b *bytes.Buffer) {
 	}
 }
 
-// readBodyLimit 按 Content-Length 预分配读取请求/响应体，减少反复扩容拷贝
+var errBodyTooLarge = fmt.Errorf("请求体超过限制")
+
+// readBodyLimit 按 Content-Length 预分配读取请求/响应体，超出 limit 返回 errBodyTooLarge
 func readBodyLimit(r io.Reader, contentLen, limit int64) ([]byte, error) {
+	if contentLen > limit {
+		return nil, errBodyTooLarge
+	}
 	var buf bytes.Buffer
 	if contentLen > 0 {
-		n := contentLen
-		if n > limit {
-			n = limit
-		}
-		buf.Grow(int(n))
+		buf.Grow(int(contentLen))
 	}
-	_, err := io.Copy(&buf, io.LimitReader(r, limit))
-	return buf.Bytes(), err
+	_, err := io.Copy(&buf, io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(buf.Len()) > limit {
+		return nil, errBodyTooLarge
+	}
+	return buf.Bytes(), nil
 }
 
 // ---------- 入口 ----------
@@ -228,7 +235,7 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With, OpenAI-Beta, Anthropic-Version, X-Api-Key")
+	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With, OpenAI-Beta, Anthropic-Version, Anthropic-Beta, X-Api-Key, Api-Key, X-Stainless-Lang, X-Stainless-Package-Version, X-Stainless-OS, X-Stainless-Arch, X-Stainless-Runtime, X-Stainless-Runtime-Version, X-Stainless-Async, X-Stainless-Retry-Count")
 	h.Set("Access-Control-Max-Age", "86400")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -255,10 +262,14 @@ func (a *App) handleRelay(w http.ResponseWriter, r *http.Request) {
 	// 读取请求体
 	body, err := readBodyLimit(r.Body, r.ContentLength, 64<<20)
 	if err != nil {
-		rc.status = 400
-		rc.errMsg = "读取请求体失败"
+		code, msg := 400, "读取请求体失败"
+		if err == errBodyTooLarge {
+			code, msg = 413, "请求体超过 64MB 限制"
+		}
+		rc.status = code
+		rc.errMsg = msg
 		rc.finish(a)
-		openaiErr(w, 400, "invalid_request_error", "读取请求体失败")
+		openaiErr(w, code, "invalid_request_error", msg)
 		return
 	}
 	_ = r.Body.Close()
@@ -387,6 +398,9 @@ func (a *App) authRelay(r *http.Request) (*Token, string) {
 	}
 	if key == "" {
 		key = r.Header.Get("x-api-key")
+	}
+	if key == "" {
+		key = r.Header.Get("api-key")
 	}
 	allowAdmin := func() bool {
 		if fs := a.fastSet.Load(); fs != nil {
@@ -835,8 +849,13 @@ func (a *App) prioritizeReadyChannels(list []*Channel) []*Channel {
 	return append(ready, cooling...)
 }
 
-func keyCoolCacheKey(chID int64, key string) string {
-	return fmt.Sprintf("%d:%s", chID, key)
+type keyCoolID struct {
+	chID int64
+	key  string
+}
+
+func keyCoolCacheKey(chID int64, key string) keyCoolID {
+	return keyCoolID{chID: chID, key: key}
 }
 
 func (a *App) recordKeyCooldown(chID int64, key string, status int) {
@@ -1032,7 +1051,7 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 		if !withUsage && useStreamUsage {
 			b = buildBaseBody()
 		}
-		u, err := buildUpstreamURL(ch, r.URL.Path, rc.upstreamModel, azureVer)
+		u, err := buildUpstreamURL(ch, r.URL.Path, r.URL.RawQuery, rc.upstreamModel, azureVer)
 		if err != nil {
 			return nil, err
 		}
@@ -1186,6 +1205,9 @@ func (a *App) writeUpstreamError(w http.ResponseWriter, rc *relayCtx, ch *Channe
 	}
 	// 客户端错误（400/404/422 等）直接返回，换渠道也没用
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if ch != nil {
+		w.Header().Set("X-Gateway-Channel", ch.Name)
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 	rc.status = status
@@ -1389,9 +1411,10 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 }
 
 var (
-	sseContentKey   = []byte(`"content"`)
-	sseReasoningKey = []byte(`"reasoning_content"`)
-	sseTextKey      = []byte(`"text"`)
+	sseContentKey        = []byte(`"content"`)
+	sseReasoningKey      = []byte(`"reasoning_content"`)
+	sseReasoningShortKey = []byte(`"reasoning"`)
+	sseTextKey           = []byte(`"text"`)
 )
 
 // extractJSONStringAfter 零分配扫描 JSON 键后的字符串值并直接累加 Token 估算
@@ -1436,7 +1459,11 @@ func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, est *tokenEstimator
 	if !bytes.Contains(payload, usageKeyBytes) {
 		if !rc.usageFromUpstream {
 			extractJSONStringAfter(payload, sseContentKey, est)
-			extractJSONStringAfter(payload, sseReasoningKey, est)
+			if bytes.Contains(payload, sseReasoningKey) {
+				extractJSONStringAfter(payload, sseReasoningKey, est)
+			} else {
+				extractJSONStringAfter(payload, sseReasoningShortKey, est)
+			}
 			extractJSONStringAfter(payload, sseTextKey, est)
 		}
 		return
@@ -1593,13 +1620,16 @@ func estimateTokens(s string) int {
 
 // ---------- 上游地址 ----------
 
-func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string, error) {
+func buildUpstreamURL(ch *Channel, reqPath, rawQuery, model, azureVersion string) (string, error) {
 	base := ch.cleanBaseURL
 	if base == "" {
 		base = strings.TrimRight(ch.BaseURL, "/")
 	}
 	p := reqPath
 	if i := strings.Index(p, "?"); i >= 0 {
+		if rawQuery == "" {
+			rawQuery = p[i+1:]
+		}
 		p = p[:i]
 	}
 
@@ -1625,11 +1655,14 @@ func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string,
 		}
 		switch {
 		case strings.HasSuffix(p, "/chat/completions"):
-			return fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s", base, model, ver), nil
+			return base + "/openai/deployments/" + model + "/chat/completions?api-version=" + ver, nil
 		case strings.HasSuffix(p, "/completions"):
-			return fmt.Sprintf("%s/openai/deployments/%s/completions?api-version=%s", base, model, ver), nil
+			return base + "/openai/deployments/" + model + "/completions?api-version=" + ver, nil
 		case strings.HasSuffix(p, "/embeddings"):
-			return fmt.Sprintf("%s/openai/deployments/%s/embeddings?api-version=%s", base, model, ver), nil
+			return base + "/openai/deployments/" + model + "/embeddings?api-version=" + ver, nil
+		}
+		if rawQuery != "" {
+			return base + p + "?" + rawQuery, nil
 		}
 		return base + p, nil
 
@@ -1639,6 +1672,9 @@ func buildUpstreamURL(ch *Channel, reqPath, model, azureVersion string) (string,
 		}
 		if !strings.HasPrefix(p, "/") {
 			p = "/" + p
+		}
+		if rawQuery != "" {
+			return base + p + "?" + rawQuery, nil
 		}
 		return base + p, nil
 	}

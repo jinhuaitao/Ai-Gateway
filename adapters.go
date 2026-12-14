@@ -182,6 +182,8 @@ func convertToAnthropic(obj map[string]any, model string, defaultMax int) ([]byt
 					out["tool_choice"] = map[string]any{"type": "auto"}
 				case "required":
 					out["tool_choice"] = map[string]any{"type": "any"}
+				case "none":
+					out["tool_choice"] = map[string]any{"type": "none"}
 				}
 			case map[string]any:
 				if fn, ok := tc["function"].(map[string]any); ok {
@@ -257,11 +259,12 @@ func convertFromAnthropic(body []byte, model string) ([]byte, usageInfo, error) 
 		ID      string `json:"id"`
 		Model   string `json:"model"`
 		Content []struct {
-			Type  string          `json:"type"`
-			Text  string          `json:"text"`
-			ID    string          `json:"id"`
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
+			Type     string          `json:"type"`
+			Text     string          `json:"text"`
+			Thinking string          `json:"thinking"`
+			ID       string          `json:"id"`
+			Name     string          `json:"name"`
+			Input    json.RawMessage `json:"input"`
 		} `json:"content"`
 		StopReason string `json:"stop_reason"`
 		Usage      struct {
@@ -278,11 +281,14 @@ func convertFromAnthropic(body []byte, model string) ([]byte, usageInfo, error) 
 	}
 
 	var text strings.Builder
+	var reasoning strings.Builder
 	toolCalls := []any{}
 	for _, c := range ar.Content {
 		switch c.Type {
 		case "text":
 			text.WriteString(c.Text)
+		case "thinking":
+			reasoning.WriteString(c.Thinking)
 		case "tool_use":
 			args := "{}"
 			if len(c.Input) > 0 {
@@ -300,6 +306,9 @@ func convertFromAnthropic(body []byte, model string) ([]byte, usageInfo, error) 
 	}
 
 	msg := map[string]any{"role": "assistant", "content": text.String()}
+	if reasoning.Len() > 0 {
+		msg["reasoning_content"] = reasoning.String()
+	}
 	finish := mapStopReason(ar.StopReason)
 	if len(toolCalls) > 0 {
 		msg["tool_calls"] = toolCalls
@@ -496,6 +505,8 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	finishReason := "stop"
 	streamErr := ""
 	var ev anthropicStreamEvent
+	toolIndexMap := map[int]int{}
+	nextToolIdx := 0
 
 	for {
 		line, err := readLine(reader)
@@ -516,9 +527,12 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 							}
 						case "content_block_start":
 							if ev.ContentBlock.Type == "tool_use" {
+								tIdx := nextToolIdx
+								toolIndexMap[ev.Index] = tIdx
+								nextToolIdx++
 								send(openaiStreamDelta{
 									ToolCalls: []openaiStreamToolCall{{
-										Index: ev.Index,
+										Index: tIdx,
 										ID:    ev.ContentBlock.ID,
 										Type:  "function",
 										Function: openaiStreamFn{
@@ -537,9 +551,13 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 								est.AddString(ev.Delta.Thinking)
 								send(openaiStreamDelta{ReasoningContent: ev.Delta.Thinking}, nil, nil)
 							} else if ev.Delta.PartialJSON != "" {
+								tIdx, ok := toolIndexMap[ev.Index]
+								if !ok {
+									tIdx = ev.Index
+								}
 								send(openaiStreamDelta{
 									ToolCalls: []openaiStreamToolCall{{
-										Index: ev.Index,
+										Index: tIdx,
 										Function: openaiStreamFn{
 											Arguments: ev.Delta.PartialJSON,
 										},

@@ -1232,10 +1232,10 @@ async function renderDashboard(silent = false) {
         ${st.health && st.health.length ? `<div class="health-list">
           ${st.health.slice(0, 6).map(h => {
             const errRate = h.requests ? (h.errors / h.requests) * 100 : 0;
-            const cls = !h.enabled ? 'off' : (h.last_error || errRate > 50 ? 'err' : '');
+            const cls = !h.enabled ? 'off' : (h.cooling_down || h.last_error || errRate > 50 ? 'err' : '');
             return `<div class="health-item clickable" data-health-ch="${h.id}" title="点击查看该渠道日志">
               <i class="health-dot ${cls}"></i>
-              <div class="health-name">${esc(h.name)}<small>${esc(CH_TYPES[h.type] || h.type)} · ${ago(h.last_used_at)}</small></div>
+              <div class="health-name">${esc(h.name)}${h.cooling_down ? ' <span class="badge warn" style="font-size:11px;padding:1px 6px">冷却中</span>' : ''}<small>${esc(CH_TYPES[h.type] || h.type)} · ${ago(h.last_used_at)}</small></div>
               <div class="health-meta"><b>${fmtNum(h.requests)}</b>${h.errors ? `<span style="color:var(--err)">${h.errors} 失败</span>` : '近 7 天'}</div>
             </div>`;
           }).join('')}
@@ -1370,8 +1370,9 @@ function bindCommon() {
 /* =========================================================
    10. 渠道
    ========================================================= */
-function channelBadge(ch) {
+function channelBadge(ch, cooling = false) {
   if (!ch.enabled) return '<span class="badge dot">已停用</span>';
+  if (cooling) return `<span class="badge warn dot" title="${esc(ch.last_error || '连续失败触发指数退避冷却')}">冷却中</span>`;
   if (ch.last_error) return `<span class="badge err dot" title="${esc(ch.last_error)}">异常</span>`;
   return '<span class="badge ok dot">正常</span>';
 }
@@ -1565,9 +1566,10 @@ function channelsRows(list, healthMap) {
       <td>${modelChips(ch)}</td>
       <td class="num">${ch.priority} <span class="muted">/</span> ${ch.weight}</td>
       <td class="num">${fmtNum(h.requests)}${h.errors ? ` <span style="color:var(--err)">· ${h.errors} 失败</span>` : ''}</td>
-      <td>${channelBadge(ch)}</td>
+      <td>${channelBadge(ch, !!h.cooling_down)}</td>
       <td>
         <div class="actions">
+          ${h.cooling_down ? `<button class="btn btn-ghost btn-sm" data-reset-cool="${ch.id}" title="解除冷却">${icon('refresh')}</button>` : ''}
           <button class="btn btn-ghost btn-sm" data-test="${ch.id}" title="检测连通性">${icon('zap')}</button>
           <button class="btn btn-ghost btn-sm" data-clone="${ch.id}" title="克隆渠道">${icon('clone')}</button>
           <button class="btn btn-ghost btn-sm" data-edit="${ch.id}" title="编辑">${icon('edit')}</button>
@@ -1610,6 +1612,17 @@ function bindChannelRows() {
       toast('渠道已删除', 'ok');
       go('channels');
     });
+  });
+  $$('[data-reset-cool]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      await api(`/api/admin/channels/${b.dataset.resetCool}/reset-cooldown`, { method: 'POST' });
+      toast('已解除渠道冷却', 'ok');
+      go('channels');
+    } catch (e) {
+      toast(e.message, 'err');
+      b.disabled = false;
+    }
   });
   $$('[data-test]').forEach(b => b.onclick = async () => {
     const old = b.innerHTML;

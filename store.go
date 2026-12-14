@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1269,14 +1270,20 @@ func (a *App) ClearLogs() error {
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.invalidateStatsCache()
+	return nil
 }
 
 func (a *App) DistinctLogModels(limit int) []string {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := a.db.Query(`SELECT DISTINCT model FROM logs WHERE model!='' ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := a.db.Query(`SELECT model FROM logs
+		WHERE id > (SELECT COALESCE(MAX(id),0) - 20000 FROM logs) AND model!=''
+		GROUP BY model ORDER BY MAX(id) DESC LIMIT ?`, limit)
 	if err != nil {
 		return []string{}
 	}
@@ -1390,7 +1397,46 @@ func (a *App) queryAllSummaries(todayDate, yDate string) (today, yesterday, tota
 	return
 }
 
+func (a *App) invalidateStatsCache() {
+	a.statsMu.Lock()
+	a.statsCache = nil
+	a.statsAt = 0
+	a.statsMu.Unlock()
+}
+
+func topBreakdowns(m map[string]*Breakdown, limit int) []Breakdown {
+	if len(m) == 0 {
+		return []Breakdown{}
+	}
+	out := make([]Breakdown, 0, len(m))
+	for _, v := range m {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Requests != out[j].Requests {
+			return out[i].Requests > out[j].Requests
+		}
+		if out[i].Tokens != out[j].Tokens {
+			return out[i].Tokens > out[j].Tokens
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
 func (a *App) Stats() (*StatsResult, error) {
+	nowMsVal := nowMs()
+	a.statsMu.Lock()
+	if a.statsCache != nil && nowMsVal-a.statsAt < 2000 {
+		cached := a.statsCache
+		a.statsMu.Unlock()
+		return cached, nil
+	}
+	defer a.statsMu.Unlock()
+
 	now := time.Now()
 	todayTime := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	todayDate := todayTime.Format("2006-01-02")
@@ -1398,19 +1444,25 @@ func (a *App) Stats() (*StatsResult, error) {
 	weekStart := todayTime.AddDate(0, 0, -6).UnixMilli()
 	weekStartDate := todayTime.AddDate(0, 0, -6).Format("2006-01-02")
 	hourStart := now.UnixMilli() - 23*3600000
+	base := time.UnixMilli(hourStart).Truncate(time.Hour)
+	baseMs := base.UnixMilli()
 
 	tod, yest, tot := a.queryAllSummaries(todayDate, yDate)
 	res := &StatsResult{
 		Today:        tod,
 		Yesterday:    yest,
 		Total:        tot,
-		Daily:        []DayStat{},
-		Hourly:       []HourStat{},
-		Models:       []Breakdown{},
-		Channels:     []Breakdown{},
-		Tokens:       []Breakdown{},
+		Daily:        make([]DayStat, 0, 7),
+		Hourly:       make([]HourStat, 24),
 		Health:       []ChannelHealth{},
 		RecentErrors: a.RecentErrors(6),
+	}
+	for i := 0; i < 24; i++ {
+		t := base.Add(time.Duration(i) * time.Hour)
+		res.Hourly[i] = HourStat{
+			Hour:  t.Format("2006-01-02 15"),
+			Label: t.Format("15:04"),
+		}
 	}
 
 	rows, err := a.db.Query(`SELECT date, requests, tokens, errors FROM stats_daily WHERE date>=? ORDER BY date`, weekStartDate)
@@ -1435,78 +1487,98 @@ func (a *App) Stats() (*StatsResult, error) {
 		}
 	}
 
-	// 近 24 小时
-	hrows, err := a.db.Query(`SELECT strftime('%Y-%m-%d %H', created_at/1000,'unixepoch','localtime') h,
-		COUNT(*), COALESCE(SUM(total_tokens),0), COALESCE(SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END),0)
-		FROM logs WHERE created_at>=? GROUP BY h`, hourStart)
+	// 单次扫描近 7 天日志，同时聚合 24 小时曲线、模型/渠道/令牌排行及渠道健康度
+	minScanStart := weekStart
+	if baseMs < minScanStart {
+		minScanStart = baseMs
+	}
+	lrows, err := a.db.Query(`SELECT created_at, channel_id, channel_name, token_name, model, total_tokens, status FROM logs WHERE created_at>=?`, minScanStart)
 	if err != nil {
 		return nil, err
 	}
-	byHour := map[string]HourStat{}
-	for hrows.Next() {
-		var h HourStat
-		if err := hrows.Scan(&h.Hour, &h.Requests, &h.Tokens, &h.Errors); err == nil {
-			byHour[h.Hour] = h
+	modelMap := map[string]*Breakdown{}
+	chMap := map[string]*Breakdown{}
+	tokMap := map[string]*Breakdown{}
+	chReq := map[int64]int{}
+	chErr := map[int64]int{}
+
+	addBreakdown := func(dst map[string]*Breakdown, name string, tokens int64) {
+		b, ok := dst[name]
+		if !ok {
+			b = &Breakdown{Name: name}
+			dst[name] = b
 		}
-	}
-	hrows.Close()
-	base := time.UnixMilli(hourStart).Truncate(time.Hour)
-	for i := 0; i < 24; i++ {
-		t := base.Add(time.Duration(i) * time.Hour)
-		key := t.Format("2006-01-02 15")
-		if h, ok := byHour[key]; ok {
-			h.Label = t.Format("15:04")
-			res.Hourly = append(res.Hourly, h)
-		} else {
-			res.Hourly = append(res.Hourly, HourStat{Hour: key, Label: t.Format("15:04")})
-		}
+		b.Requests++
+		b.Tokens += tokens
 	}
 
-	res.Models = a.breakdown(`SELECT COALESCE(NULLIF(model,''),'unknown') k, COUNT(*), COALESCE(SUM(total_tokens),0) FROM logs WHERE created_at>=? GROUP BY k ORDER BY COUNT(*) DESC LIMIT 8`, weekStart)
-	res.Channels = a.breakdown(`SELECT COALESCE(NULLIF(channel_name,''),'—') k, COUNT(*), COALESCE(SUM(total_tokens),0) FROM logs WHERE created_at>=? GROUP BY k ORDER BY COUNT(*) DESC LIMIT 8`, weekStart)
-	res.Tokens = a.breakdown(`SELECT COALESCE(NULLIF(token_name,''),'—') k, COUNT(*), COALESCE(SUM(total_tokens),0) FROM logs WHERE created_at>=? GROUP BY k ORDER BY COUNT(*) DESC LIMIT 8`, weekStart)
+	for lrows.Next() {
+		var createdAt, chID int64
+		var chName, tokName, model string
+		var totalTok, status int
+		if err := lrows.Scan(&createdAt, &chID, &chName, &tokName, &model, &totalTok, &status); err != nil {
+			continue
+		}
+		tok64 := int64(totalTok)
+		if createdAt >= baseMs {
+			if idx := int((createdAt - baseMs) / 3600000); idx >= 0 && idx < 24 {
+				res.Hourly[idx].Requests++
+				res.Hourly[idx].Tokens += tok64
+				if status >= 400 {
+					res.Hourly[idx].Errors++
+				}
+			}
+		}
+		if createdAt >= weekStart {
+			if model == "" {
+				model = "unknown"
+			}
+			if chName == "" {
+				chName = "—"
+			}
+			if tokName == "" {
+				tokName = "—"
+			}
+			addBreakdown(modelMap, model, tok64)
+			addBreakdown(chMap, chName, tok64)
+			addBreakdown(tokMap, tokName, tok64)
+			if chID > 0 {
+				chReq[chID]++
+				if status >= 400 {
+					chErr[chID]++
+				}
+			}
+		}
+	}
+	lrows.Close()
+
+	res.Models = topBreakdowns(modelMap, 8)
+	res.Channels = topBreakdowns(chMap, 8)
+	res.Tokens = topBreakdowns(tokMap, 8)
 
 	_ = a.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(enabled),0) FROM channels`).Scan(&res.ChannelsN, &res.ChannelsOn)
 	_ = a.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(enabled),0) FROM tokens`).Scan(&res.TokensN, &res.TokensOn)
 
-	// 渠道健康度（近 7 天请求量 / 失败数）
-	hq := `SELECT c.id, c.name, c.type, c.enabled, c.last_error, c.last_used_at,
-		COALESCE(SUM(CASE WHEN l.id IS NULL THEN 0 ELSE 1 END),0),
-		COALESCE(SUM(CASE WHEN l.status>=400 THEN 1 ELSE 0 END),0)
-		FROM channels c LEFT JOIN logs l ON l.channel_id = c.id AND l.created_at >= ?
-		GROUP BY c.id ORDER BY c.priority DESC, c.id ASC`
-	hrows2, err := a.db.Query(hq, weekStart)
+	chRows, err := a.db.Query(`SELECT id, name, type, enabled, last_error, last_used_at FROM channels ORDER BY priority DESC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
-	defer hrows2.Close()
-	for hrows2.Next() {
+	defer chRows.Close()
+	for chRows.Next() {
 		var ch ChannelHealth
 		var enabled int
-		if err := hrows2.Scan(&ch.ID, &ch.Name, &ch.Type, &enabled, &ch.LastError, &ch.LastUsedAt, &ch.Requests, &ch.Errors); err == nil {
+		if err := chRows.Scan(&ch.ID, &ch.Name, &ch.Type, &enabled, &ch.LastError, &ch.LastUsedAt); err == nil {
 			ch.Enabled = enabled == 1
 			ch.CoolingDown = a.isChannelCooling(ch.ID)
+			ch.Requests = chReq[ch.ID]
+			ch.Errors = chErr[ch.ID]
 			res.Health = append(res.Health, ch)
 		}
 	}
 
+	a.statsCache = res
+	a.statsAt = nowMsVal
 	return res, nil
-}
-
-func (a *App) breakdown(q string, arg int64) []Breakdown {
-	out := []Breakdown{}
-	rows, err := a.db.Query(q, arg)
-	if err != nil {
-		return out
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var b Breakdown
-		if err := rows.Scan(&b.Name, &b.Requests, &b.Tokens); err == nil {
-			out = append(out, b)
-		}
-	}
-	return out
 }
 
 // ---------- 小工具 ----------

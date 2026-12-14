@@ -252,6 +252,19 @@ func (a *App) handleToggleChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "enabled": req.Enabled})
 }
 
+// handleResetChannelCooldown 立即清除指定渠道的冷却状态
+func (a *App) handleResetChannelCooldown(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	c, err := a.GetChannel(id)
+	if err != nil || c == nil {
+		apiErr(w, 404, "渠道不存在")
+		return
+	}
+	a.clearChannelCooldown(id)
+	a.invalidateStatsCache()
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
 // handleTestAllChannels 并发检测全部渠道
 func (a *App) handleTestAllChannels(w http.ResponseWriter, r *http.Request) {
 	list, err := a.ListChannels(false)
@@ -619,6 +632,7 @@ func (a *App) probeChannel(c *Channel) (string, int, error) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("x-api-key", firstKey(c))
 		req.Header.Set("anthropic-version", "2023-06-01")
+		applyExtraHeaders(req, c.ExtraHeaders)
 		resp, err := a.httpc().Do(req)
 		if err != nil {
 			return "", 0, err
@@ -631,12 +645,15 @@ func (a *App) probeChannel(c *Channel) (string, int, error) {
 		return "连接正常（Anthropic 协议）", 0, nil
 
 	case "azure":
-		u := strings.TrimRight(c.BaseURL, "/") + "/openai/models?api-version=" + defaultStr(c.APIVersion, "2024-02-01")
+		azBase := strings.TrimSuffix(strings.TrimRight(c.BaseURL, "/"), "/openai")
+		ver := defaultStr(c.APIVersion, defaultStr(a.Setting("azure_api_version"), "2024-02-01"))
+		u := azBase + "/openai/models?api-version=" + ver
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
 			return "", 0, err
 		}
 		req.Header.Set("api-key", firstKey(c))
+		applyExtraHeaders(req, c.ExtraHeaders)
 		resp, err := a.httpc().Do(req)
 		if err != nil {
 			return "", 0, err
