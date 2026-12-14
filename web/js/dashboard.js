@@ -58,9 +58,19 @@ function renderBarsCard(title, iconName, items, emptyText, kind = '') {
   </div>`;
 }
 
+function logStatusBadge(l) {
+  if (l.status === 0 || l.status >= 500) return `<span class="badge err">${l.status || 'ERR'}</span>`;
+  if (l.status >= 400) return `<span class="badge warn">${l.status}</span>`;
+  return `<span class="badge ok">${l.status}</span>`;
+}
+
 export async function renderDashboard(silent = false) {
-  const st = await api('/api/admin/stats');
+  const [st, logsRes] = await Promise.all([
+    api('/api/admin/stats'),
+    api('/api/admin/logs?page=1&size=6').catch(() => ({ items: [] })),
+  ]);
   S.stats = st;
+  const recentLogs = logsRes.items || [];
   const t = st.today, y = st.yesterday;
   const rate = t.requests ? ((t.requests - t.errors) / t.requests) * 100 : null;
   const yRate = y.requests ? ((y.requests - y.errors) / y.requests) * 100 : null;
@@ -204,19 +214,21 @@ export async function renderDashboard(silent = false) {
 
       <div class="card">
         <div class="card-head">
-          <h3>${icon('alert')}最近失败</h3>
-          <a href="#" class="aside" data-goto="logs">全部日志</a>
+          <h3>${icon('list')}全部日志</h3>
+          <a href="#" class="aside" data-goto="logs">查看完整日志</a>
         </div>
-        ${st.recent_errors && st.recent_errors.length ? `<div class="err-list">
-          ${st.recent_errors.map(l => `<div class="err-item" data-log="${l.id}">
+        ${recentLogs.length ? `<div class="err-list">
+          ${recentLogs.map(l => `<div class="err-item" data-log="${l.id}">
             <div class="err-top">
-              <span class="badge err">${l.status || 'ERR'}</span>
+              ${logStatusBadge(l)}
               <span class="model">${esc(l.model || '—')}</span>
               <span class="time">${ago(l.created_at)}</span>
             </div>
-            <div class="err-msg" title="${esc(l.error)}">${esc(l.error || '无错误信息')}</div>
+            <div class="err-msg" title="${esc(l.error || '')}">${l.error
+              ? `<span style="color:var(--err)">${esc(l.error)}</span>`
+              : `${esc(l.channel_name || '—')} · ${esc(l.token_name || '—')} · ${fmtNum(l.total_tokens)} tok · ${l.latency_ms}ms`}</div>
           </div>`).join('')}
-        </div>` : `<div class="empty-sm">近期没有失败请求</div>`}
+        </div>` : `<div class="empty-sm">暂无调用日志</div>`}
       </div>
     </div>
 
@@ -259,7 +271,7 @@ export async function renderDashboard(silent = false) {
   });
   $$('[data-log]').forEach(el => {
     el.onclick = () => {
-      const item = (S.stats.recent_errors || []).find(x => String(x.id) === el.dataset.log);
+      const item = recentLogs.find(x => String(x.id) === el.dataset.log);
       if (item) openLogDrawer(item);
     };
   });

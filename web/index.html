@@ -22,91 +22,137 @@
 <!-- ============ 初始化向导 ============ -->
 <div id="setup" class="auth-shell hidden">
   <div class="auth-grid-bg" aria-hidden="true"></div>
-  <div class="auth-container">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <div class="brand-mark">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 12 4l8 14"/><path d="M7.5 13.5h9"/></svg>
+  <div class="auth-split">
+    <aside class="auth-intro">
+      <div class="auth-intro-top">
+        <div class="auth-brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 12 4l8 14"/><path d="M7.5 13.5h9"/></svg>
+          </div>
+          <div>
+            <div class="auth-brand-title">AI Gateway</div>
+            <div class="auth-brand-sub">统一模型中转与控制平面</div>
+          </div>
         </div>
-        <div>
-          <div class="auth-brand-title">AI Gateway</div>
-          <div class="auth-brand-sub">统一模型中转与控制平面</div>
-        </div>
+        <h1>一个入口<br>接管所有大模型</h1>
+        <p class="auth-intro-desc">统一 OpenAI 兼容协议，把 OpenAI、Azure、Claude 与本地推理服务收进同一个高可用网关。单二进制部署，数据完全留在自己手里。</p>
+        <ul class="auth-feature-list">
+          <li>
+            <span class="auth-feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <div><b>零代码迁移</b><span>任何 OpenAI SDK 只需修改 <code>base_url</code> 即可无缝接入</span></div>
+          </li>
+          <li>
+            <span class="auth-feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <div><b>多渠道路由与容灾</b><span>支持优先级权重分摊、多 Key 轮换与异常自动切换</span></div>
+          </li>
+          <li>
+            <span class="auth-feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <div><b>令牌计量与全链路审计</b><span>按令牌管控额度、速率与可用模型，逐次调用可追踪</span></div>
+          </li>
+        </ul>
       </div>
-
-      <div class="auth-head">
-        <span class="auth-step-pill">首次启动 · 初始化</span>
-        <h1>创建管理员账号</h1>
-        <p>设置控制台管理员凭据与站点名称。密码采用 bcrypt 加盐哈希存储，所有数据本地留存。</p>
-      </div>
-
-      <form id="setup-form" autocomplete="off" class="auth-form">
-        <label class="field">
-          <span>站点名称 <em class="opt">可选</em></span>
-          <input name="site_name" placeholder="AI Gateway" maxlength="40">
-        </label>
-        <label class="field">
-          <span>管理员账号</span>
-          <input name="username" placeholder="至少 3 个字符" required minlength="3" maxlength="32" autocomplete="username">
-        </label>
-        <div class="form-row">
-          <label class="field">
-            <span>登录密码</span>
-            <input name="password" type="password" placeholder="至少 8 位" required minlength="8" autocomplete="new-password">
-          </label>
-          <label class="field">
-            <span>确认密码</span>
-            <input name="password2" type="password" placeholder="再次输入" required minlength="8" autocomplete="new-password">
-          </label>
-        </div>
-        <div class="form-error" id="setup-error"></div>
-        <button class="btn btn-primary btn-block" type="submit">创建并进入控制台</button>
-      </form>
-
       <div class="auth-meta-strip">
-        <span>OpenAI 兼容协议</span>
-        <span>多渠道故障切换</span>
-        <span>SQLite 单文件</span>
+        <span>Go 单二进制</span>
+        <span>SQLite 本地存储</span>
+        <span>OpenAI / Anthropic / Azure</span>
       </div>
-    </div>
+    </aside>
+
+    <main class="auth-form-pane">
+      <div class="auth-card">
+        <div class="auth-head">
+          <span class="auth-step-pill">首次启动 · 初始化</span>
+          <h2>创建管理员账号</h2>
+          <p>请设置控制台管理员凭据。密码使用 bcrypt 加盐哈希存储。</p>
+        </div>
+        <form id="setup-form" autocomplete="off" class="auth-form">
+          <label class="field">
+            <span>站点名称 <em class="opt">可选</em></span>
+            <input name="site_name" placeholder="AI Gateway" maxlength="40">
+          </label>
+          <label class="field">
+            <span>管理员账号</span>
+            <input name="username" placeholder="至少 3 个字符" required minlength="3" maxlength="32" autocomplete="username">
+          </label>
+          <div class="form-row">
+            <label class="field">
+              <span>登录密码</span>
+              <input name="password" type="password" placeholder="至少 8 位" required minlength="8" autocomplete="new-password">
+            </label>
+            <label class="field">
+              <span>确认密码</span>
+              <input name="password2" type="password" placeholder="再次输入" required minlength="8" autocomplete="new-password">
+            </label>
+          </div>
+          <div class="form-error" id="setup-error"></div>
+          <button class="btn btn-primary btn-block" type="submit">创建并进入控制台</button>
+        </form>
+        <div class="auth-foot-note">创建完成后即可在「渠道管理」中接入上游模型。</div>
+      </div>
+    </main>
   </div>
 </div>
 
 <!-- ============ 登录 ============ -->
 <div id="login" class="auth-shell hidden">
   <div class="auth-grid-bg" aria-hidden="true"></div>
-  <div class="auth-container">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <div class="brand-mark">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 12 4l8 14"/><path d="M7.5 13.5h9"/></svg>
+  <div class="auth-split">
+    <aside class="auth-intro">
+      <div class="auth-intro-top">
+        <div class="auth-brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 12 4l8 14"/><path d="M7.5 13.5h9"/></svg>
+          </div>
+          <div>
+            <div class="auth-brand-title" id="login-brand">AI Gateway</div>
+            <div class="auth-brand-sub">统一模型中转与控制平面</div>
+          </div>
         </div>
-        <div>
-          <div class="auth-brand-title" id="login-brand">AI Gateway</div>
-          <div class="auth-brand-sub">控制台身份验证</div>
+        <h1>欢迎回来</h1>
+        <p class="auth-intro-desc">登录后即可管理上游供应商渠道、签发与吊销调用令牌，并实时观测每一次请求的延迟与 Token 用量。</p>
+        <ul class="auth-feature-list">
+          <li>
+            <span class="auth-feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <div><b>实时流量看板</b><span>24 小时与 7 天请求趋势、模型分布及调用明细</span></div>
+          </li>
+          <li>
+            <span class="auth-feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <div><b>健康探测与路由模拟</b><span>一键测试上游连通性，直观预览模型路由顺序</span></div>
+          </li>
+          <li>
+            <span class="auth-feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <div><b>内置对话调试台</b><span>支持 SSE 流式与思考过程展示，直接验证网关链路</span></div>
+          </li>
+        </ul>
+      </div>
+      <div class="auth-meta-strip">
+        <span>Go 单二进制</span>
+        <span>SQLite 本地存储</span>
+        <span>自动 HTTPS</span>
+      </div>
+    </aside>
+
+    <main class="auth-form-pane">
+      <div class="auth-card">
+        <div class="auth-head">
+          <h2>登录控制台</h2>
+          <p>使用初始化时设置的管理员账号登录。</p>
         </div>
+        <form id="login-form" autocomplete="off" class="auth-form">
+          <label class="field">
+            <span>账号</span>
+            <input name="username" required autocomplete="username" placeholder="管理员账号">
+          </label>
+          <label class="field">
+            <span>密码</span>
+            <input name="password" type="password" required autocomplete="current-password" placeholder="登录密码">
+          </label>
+          <div class="form-error" id="login-error"></div>
+          <button class="btn btn-primary btn-block" type="submit">登录</button>
+        </form>
+        <div class="auth-foot-note">连续 10 次登录失败将自动锁定 5 分钟</div>
       </div>
-
-      <div class="auth-head">
-        <h1>登录控制台</h1>
-        <p>管理上游渠道、签发调用令牌，并实时观测每一次请求。</p>
-      </div>
-
-      <form id="login-form" autocomplete="off" class="auth-form">
-        <label class="field">
-          <span>账号</span>
-          <input name="username" required autocomplete="username" placeholder="管理员账号">
-        </label>
-        <label class="field">
-          <span>密码</span>
-          <input name="password" type="password" required autocomplete="current-password" placeholder="登录密码">
-        </label>
-        <div class="form-error" id="login-error"></div>
-        <button class="btn btn-primary btn-block" type="submit">登录</button>
-      </form>
-
-      <div class="auth-foot-note">连续 10 次登录失败将自动锁定 5 分钟</div>
-    </div>
+    </main>
   </div>
 </div>
 
