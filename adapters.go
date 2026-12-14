@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -420,7 +422,7 @@ var (
 )
 
 // streamAnthropic 把 Anthropic 的流式事件转换为 OpenAI SSE
-func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *relayCtx) (bool, bool, string) {
+func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *relayCtx, cancel context.CancelFunc, idleTimeout time.Duration) (bool, bool, string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
@@ -430,6 +432,26 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		h.Set("X-Gateway-Channel", rc.channel.Name)
 	}
 	flusher, _ := w.(http.Flusher)
+
+	reader := getBufReader(resp.Body)
+	defer putBufReader(reader)
+	bw := getBufWriter(w)
+	defer putBufWriter(bw)
+
+	var timedOut atomic.Bool
+	var timer *time.Timer
+	if idleTimeout > 0 && cancel != nil {
+		timer = time.AfterFunc(idleTimeout, func() {
+			timedOut.Store(true)
+			cancel()
+		})
+		defer timer.Stop()
+	}
+
+	lineBuf := getRespBuf(1024, 64*1024)
+	defer putRespBuf(lineBuf)
+	enc := json.NewEncoder(lineBuf)
+	enc.SetEscapeHTML(false)
 
 	chunk := openaiStreamChunk{
 		ID:      "chatcmpl-" + randomHex(12),
@@ -445,20 +467,22 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		chunk.Choices[0].Delta = delta
 		chunk.Choices[0].FinishReason = finish
 		chunk.Usage = usage
-		b, _ := json.Marshal(&chunk)
-		_, _ = w.Write(sseDataPrefix)
-		_, _ = w.Write([]byte(" "))
-		_, _ = w.Write(b)
-		_, _ = w.Write(sseLineEnd)
-		if flusher != nil {
-			flusher.Flush()
+		lineBuf.Reset()
+		lineBuf.WriteString("data: ")
+		_ = enc.Encode(&chunk) // Encode 自带末尾 \n
+		lineBuf.WriteByte('\n')
+		_, _ = bw.Write(lineBuf.Bytes())
+		if reader.Buffered() == 0 {
+			_ = bw.Flush()
+			if flusher != nil {
+				flusher.Flush()
+			}
 		}
 		if rc.firstByte == 0 {
 			rc.firstByte = time.Since(rc.start).Milliseconds()
 		}
 	}
 	// 首个真实数据帧到达才提交响应头，并补发 OpenAI 标准的 role 首帧。
-	// 在此之前上游失败可切换渠道重试，不会给用户留下空的 200。
 	send := func(delta openaiStreamDelta, finish *string, usage *openaiStreamUsage) {
 		if !started {
 			w.WriteHeader(200)
@@ -468,9 +492,7 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		writeChunk(delta, finish, usage)
 	}
 
-	reader := getBufReader(resp.Body)
-	defer putBufReader(reader)
-	var content strings.Builder
+	var est tokenEstimator
 	finishReason := "stop"
 	streamErr := ""
 	var ev anthropicStreamEvent
@@ -478,6 +500,9 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 	for {
 		line, err := readLine(reader)
 		if len(line) > 0 {
+			if timer != nil {
+				timer.Reset(idleTimeout)
+			}
 			trimmed := bytes.TrimSpace(line)
 			if bytes.HasPrefix(trimmed, sseDataPrefix) {
 				payload := bytes.TrimSpace(trimmed[5:])
@@ -505,11 +530,11 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 							}
 						case "content_block_delta":
 							if ev.Delta.Text != "" {
-								content.WriteString(ev.Delta.Text)
+								est.AddString(ev.Delta.Text)
 								txt := ev.Delta.Text
 								send(openaiStreamDelta{Content: &txt}, nil, nil)
 							} else if ev.Delta.Thinking != "" {
-								content.WriteString(ev.Delta.Thinking)
+								est.AddString(ev.Delta.Thinking)
 								send(openaiStreamDelta{ReasoningContent: ev.Delta.Thinking}, nil, nil)
 							} else if ev.Delta.PartialJSON != "" {
 								send(openaiStreamDelta{
@@ -540,27 +565,34 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 			if err == io.EOF {
 				break
 			}
+			msg := "上游流中断: " + err.Error()
+			if timedOut.Load() {
+				msg = "上游流空闲超时"
+			}
 			if !started {
-				return false, true, "上游流中断: " + err.Error()
+				return false, true, msg
+			}
+			_ = bw.Flush()
+			if flusher != nil {
+				flusher.Flush()
 			}
 			rc.status = 502
+			rc.errMsg = msg
 			return true, false, ""
 		}
 	}
 	if !started {
-		// 上游返回空流或在首个数据帧前报错：可切换渠道重试
 		if streamErr != "" {
 			return false, true, streamErr
 		}
 		return false, true, "上游返回空流"
 	}
 	if streamErr != "" {
-		// 已向客户端输出过内容，无法回退，只能标记本次为失败
 		rc.status = 502
 	}
 
 	if rc.completionTokens == 0 {
-		rc.completionTokens = estimateTokens(content.String())
+		rc.completionTokens = est.Tokens()
 	}
 	if rc.promptTokens == 0 {
 		rc.promptTokens = estimateTokens(rc.model)
@@ -574,7 +606,8 @@ func (a *App) streamAnthropic(w http.ResponseWriter, resp *http.Response, rc *re
 		TotalTokens:      rc.totalTokens,
 	}
 	send(openaiStreamDelta{}, &finishReason, usage)
-	_, _ = w.Write(sseDoneLine)
+	_, _ = bw.Write(sseDoneLine)
+	_ = bw.Flush()
 	if flusher != nil {
 		flusher.Flush()
 	}

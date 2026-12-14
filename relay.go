@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // ---------- 限流（64 分片锁 + 滑动窗口） ----------
@@ -942,11 +943,16 @@ func (a *App) forwardWithKey(w http.ResponseWriter, r *http.Request, rc *relayCt
 	ct := resp.Header.Get("Content-Type")
 	if stream || strings.Contains(ct, "text/event-stream") {
 		rc.stream = true
+		idleSec := a.SettingInt("header_timeout", 60)
+		if idleSec <= 0 {
+			idleSec = 60
+		}
+		idleTimeout := time.Duration(idleSec) * time.Second
 		if ch.Type == "anthropic" {
-			h, ret, msg := a.streamAnthropic(w, resp, rc)
+			h, ret, msg := a.streamAnthropic(w, resp, rc, cancel, idleTimeout)
 			return h, ret, msg, 0
 		}
-		h, ret, msg := a.streamPassthrough(w, resp, rc)
+		h, ret, msg := a.streamPassthrough(w, resp, rc, cancel, idleTimeout)
 		return h, ret, msg, 0
 	}
 
@@ -1030,7 +1036,65 @@ var (
 	usageKeyBytes = []byte(`"usage"`)
 )
 
-func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *relayCtx) (bool, bool, string) {
+var bufWriterPool = sync.Pool{
+	New: func() any {
+		return bufio.NewWriterSize(io.Discard, 32*1024)
+	},
+}
+
+func getBufWriter(w io.Writer) *bufio.Writer {
+	bw := bufWriterPool.Get().(*bufio.Writer)
+	bw.Reset(w)
+	return bw
+}
+
+func putBufWriter(bw *bufio.Writer) {
+	bw.Reset(io.Discard)
+	bufWriterPool.Put(bw)
+}
+
+// tokenEstimator 16 字节栈上增量统计流式 Token，彻底避免 1MB strings.Builder 堆分配
+type tokenEstimator struct {
+	cjk   int
+	other int
+}
+
+func (e *tokenEstimator) AddString(s string) {
+	for _, r := range s {
+		if r >= 0x2E80 {
+			e.cjk++
+		} else {
+			e.other++
+		}
+	}
+}
+
+func (e *tokenEstimator) AddBytes(b []byte) {
+	for len(b) > 0 {
+		if b[0] < utf8.RuneSelf {
+			e.other++
+			b = b[1:]
+			continue
+		}
+		r, size := utf8.DecodeRune(b)
+		if r >= 0x2E80 {
+			e.cjk++
+		} else {
+			e.other++
+		}
+		b = b[size:]
+	}
+}
+
+func (e *tokenEstimator) Tokens() int {
+	n := e.cjk + e.other/4
+	if n == 0 && e.other > 0 {
+		n = 1
+	}
+	return n
+}
+
+func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *relayCtx, cancel context.CancelFunc, idleTimeout time.Duration) (bool, bool, string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
@@ -1043,14 +1107,29 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 	flusher, _ := w.(http.Flusher)
 	reader := getBufReader(resp.Body)
 	defer putBufReader(reader)
-	var content strings.Builder
-	// 延迟写响应头：拿到上游第一个数据块才真正开始向客户端输出。
-	// 这样首字节前上游挂断/超时仍可切换渠道重试，而不是给用户返回空的 200。
+	bw := getBufWriter(w)
+	defer putBufWriter(bw)
+
+	// 帧间空闲超时看门狗：防止上游 200 后首字前或中途假死长期占用连接
+	var timedOut atomic.Bool
+	var timer *time.Timer
+	if idleTimeout > 0 && cancel != nil {
+		timer = time.AfterFunc(idleTimeout, func() {
+			timedOut.Store(true)
+			cancel()
+		})
+		defer timer.Stop()
+	}
+
+	var est tokenEstimator
 	started := false
 
 	for {
 		line, err := readLine(reader)
 		if len(line) > 0 {
+			if timer != nil {
+				timer.Reset(idleTimeout)
+			}
 			if !started {
 				w.WriteHeader(200)
 				started = true
@@ -1058,20 +1137,27 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 			if rc.firstByte == 0 {
 				rc.firstByte = time.Since(rc.start).Milliseconds()
 			}
-			if _, werr := w.Write(line); werr != nil {
+			if _, werr := bw.Write(line); werr != nil {
 				rc.status = 499
 				rc.errMsg = "客户端断开"
 				return true, false, ""
 			}
-			trimmed := bytes.TrimSpace(line)
-			// 仅在事件结束（空行）或缓冲区无剩余可读数据时才 Flush，减少系统调用
-			if flusher != nil && (len(trimmed) == 0 || reader.Buffered() == 0) {
-				flusher.Flush()
+			// 仅当上游读缓冲已排空时才合并刷出到客户端，消除逐行 Flush 系统调用开销
+			if reader.Buffered() == 0 {
+				if ferr := bw.Flush(); ferr != nil {
+					rc.status = 499
+					rc.errMsg = "客户端断开"
+					return true, false, ""
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
 			}
+			trimmed := bytes.TrimSpace(line)
 			if bytes.HasPrefix(trimmed, sseDataPrefix) {
 				payload := bytes.TrimSpace(trimmed[5:])
 				if len(payload) > 0 && !bytes.Equal(payload, sseDoneToken) {
-					a.parseStreamChunk(payload, rc, &content)
+					a.parseStreamChunk(payload, rc, &est)
 				}
 			}
 		}
@@ -1079,26 +1165,35 @@ func (a *App) streamPassthrough(w http.ResponseWriter, resp *http.Response, rc *
 			if err == io.EOF {
 				break
 			}
-			// 尚未向客户端写出任何数据：响应头未提交，交给上层切渠道重试
+			msg := "上游流中断: " + err.Error()
+			if timedOut.Load() {
+				msg = "上游流空闲超时"
+			}
 			if !started {
-				return false, true, "上游流中断: " + err.Error()
+				return false, true, msg
+			}
+			_ = bw.Flush()
+			if flusher != nil {
+				flusher.Flush()
 			}
 			rc.status = 502
-			rc.errMsg = "上游流中断: " + err.Error()
+			rc.errMsg = msg
 			return true, false, ""
 		}
 	}
 	if !started {
-		// 上游返回空流，视为可重试失败
 		return false, true, "上游返回空流"
+	}
+	if bw.Buffered() > 0 {
+		_ = bw.Flush()
 	}
 	if flusher != nil {
 		flusher.Flush()
 	}
 	rc.status = 200
 	if !rc.usageFromUpstream || rc.totalTokens == 0 {
-		if rc.completionTokens == 0 && content.Len() > 0 {
-			rc.completionTokens = estimateTokens(content.String())
+		if rc.completionTokens == 0 {
+			rc.completionTokens = est.Tokens()
 		}
 		rc.totalTokens = rc.promptTokens + rc.completionTokens
 	}
@@ -1111,8 +1206,8 @@ var (
 	sseTextKey      = []byte(`"text"`)
 )
 
-// extractJSONStringAfter 零分配提取 JSON 键后的字符串值（用于流式 Token 兜底估算）
-func extractJSONStringAfter(payload, key []byte, dst *strings.Builder) {
+// extractJSONStringAfter 零分配扫描 JSON 键后的字符串值并直接累加 Token 估算
+func extractJSONStringAfter(payload, key []byte, est *tokenEstimator) {
 	idx := bytes.Index(payload, key)
 	if idx < 0 {
 		return
@@ -1141,7 +1236,7 @@ func extractJSONStringAfter(payload, key []byte, dst *strings.Builder) {
 			continue
 		}
 		if c == '"' {
-			dst.Write(rest[start:i])
+			est.AddBytes(rest[start:i])
 			return
 		}
 		i++
@@ -1149,12 +1244,12 @@ func extractJSONStringAfter(payload, key []byte, dst *strings.Builder) {
 }
 
 // parseStreamChunk 从 SSE 数据块中提取 usage 与正文，仅在含 usage 时执行 JSON 反序列化
-func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, content *strings.Builder) {
+func (a *App) parseStreamChunk(payload []byte, rc *relayCtx, est *tokenEstimator) {
 	if !bytes.Contains(payload, usageKeyBytes) {
-		if !rc.usageFromUpstream && content.Len() < 1<<20 {
-			extractJSONStringAfter(payload, sseContentKey, content)
-			extractJSONStringAfter(payload, sseReasoningKey, content)
-			extractJSONStringAfter(payload, sseTextKey, content)
+		if !rc.usageFromUpstream {
+			extractJSONStringAfter(payload, sseContentKey, est)
+			extractJSONStringAfter(payload, sseReasoningKey, est)
+			extractJSONStringAfter(payload, sseTextKey, est)
 		}
 		return
 	}

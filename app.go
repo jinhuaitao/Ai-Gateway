@@ -88,8 +88,8 @@ func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
 		headerTimeout = 60 * time.Second
 	}
 	tr := &http.Transport{
-		MaxIdleConns:          500,
-		MaxIdleConnsPerHost:   200,
+		MaxIdleConns:          1000,
+		MaxIdleConnsPerHost:   512,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -101,7 +101,7 @@ func newHTTPClient(proxy string, headerTimeout time.Duration) *http.Client {
 		ResponseHeaderTimeout: headerTimeout,
 		DialContext: (&net.Dialer{
 			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
+			KeepAlive: 15 * time.Second,
 		}).DialContext,
 	}
 	if proxy != "" {
